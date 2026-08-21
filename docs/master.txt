@@ -1,0 +1,3283 @@
+# Master Development Specification
+
+## Construction Estimate, Quotation & Revision Management System
+
+### Version 1.0 – MVP Foundation
+
+---
+
+# 1. ROLE AND EXPECTATION OF THE CODING AGENT
+
+You are a senior full-stack software architect, product engineer, database architect, and AI-assisted document processing engineer.
+
+Your responsibility is to design and build a production-quality web application for a construction business.
+
+Do not create a simple prototype with mocked screens only.
+
+Build a working, extensible application with:
+
+* Real database persistence
+* Backend APIs
+* Frontend UI
+* Authentication foundation
+* Excel upload and processing
+* Structured quotation storage
+* Quotation revision management
+* Change comparison
+* Audit history
+* Error handling
+* Validation
+* Docker-based local deployment
+* Automated tests for critical functionality
+
+The system must be designed as the first module of a future Construction Business Management / ERP platform.
+
+The architecture must therefore be modular and extensible.
+
+Do not over-engineer the MVP, but do not create shortcuts that will prevent future modules from being added.
+
+---
+
+# 2. BUSINESS BACKGROUND
+
+The business is a construction contracting company.
+
+The company receives projects from clients for various types of work, including:
+
+1. Residential house construction
+2. House renovation and alteration
+3. Commercial building construction
+4. College construction
+5. Hostel construction
+6. Hostel bathroom construction or renovation
+7. Classroom construction or renovation
+8. Office construction
+9. Institutional projects
+10. Plumbing work
+11. Civil work
+12. RCC work
+13. Steel work
+14. Flooring
+15. Electrical work
+16. Interior or alteration work
+
+The typical business process is:
+
+Client
+↓
+Project Requirement
+↓
+Site Survey
+↓
+Architectural / Engineering Understanding
+↓
+Quantity Survey / Measurement
+↓
+Preparation of Detailed Excel Quotation
+↓
+Quotation Revision Based on Client Changes
+↓
+Final Quotation Approval
+↓
+Future: Project Execution
+
+The first module being built is focused only on:
+
+**Project + Excel-based Quotation + Revision Management**
+
+---
+
+# 3. PRIMARY BUSINESS PROBLEM TO SOLVE
+
+Currently, quotations are prepared and maintained in Microsoft Excel.
+
+A quotation workbook may contain multiple sheets such as:
+
+* Main quotation
+* Civil work
+* RCC calculations
+* Steel calculations
+* Bar bending schedule
+* Plumbing details
+* Plumbing rate calculations
+* Chamber details
+* Material calculations
+* Labour calculations
+* Other supporting calculations
+
+The quotation may later be modified.
+
+For example:
+
+Revision 01:
+
+* 10 bathrooms
+* 1,000 square feet flooring
+* 20 doors
+
+Revision 02:
+
+* 15 bathrooms
+* 1,250 square feet flooring
+* 20 doors
+* Additional electrical work
+
+The application must allow a user to upload a new Excel quotation and compare it against the existing quotation revision.
+
+The system must identify:
+
+1. New items
+2. Removed items
+3. Modified items
+4. Unchanged items
+
+The previous quotation revision must never be overwritten.
+
+---
+
+# 4. PRODUCT VISION
+
+Build a Construction Estimate and Quotation Management System.
+
+The system must become the single source of truth for:
+
+* Construction projects
+* Client details
+* Site details
+* Quotations
+* Quotation revisions
+* Quantity calculations
+* Materials
+* Rates
+* Change history
+
+The system should initially use Excel as an input and output format.
+
+However:
+
+> Excel must NOT be the application's primary database.
+
+After upload, the Excel data must be converted into structured application data.
+
+---
+
+# 5. CORE DOMAIN MODEL
+
+The most important domain hierarchy is:
+
+```text
+Client
+  │
+  └── Project
+        │
+        ├── Site
+        │
+        ├── Survey Information
+        │
+        └── Quotation
+              │
+              ├── Revision 01
+              │      ├── Sections
+              │      ├── Items
+              │      ├── Calculations
+              │      └── Materials
+              │
+              ├── Revision 02
+              │      ├── Sections
+              │      ├── Items
+              │      ├── Calculations
+              │      └── Revision Changes
+              │
+              └── Revision 03
+```
+
+There should be one logical quotation associated with a project.
+
+That quotation can have multiple revisions.
+
+Do not model every revision as a completely unrelated quotation.
+
+Correct model:
+
+```text
+Project
+   ↓
+Quotation
+   ↓
+Quotation Revision
+```
+
+---
+
+# 6. MVP SCOPE
+
+The first version must include the following modules.
+
+## 6.1 Dashboard
+
+Display:
+
+* Total projects
+* Active projects
+* Projects in quotation stage
+* Number of quotations
+* Pending quotation reviews
+* Recent quotation revisions
+
+Example:
+
+```text
+Dashboard
+
+Total Projects: 24
+Quotation in Progress: 8
+Pending Review: 3
+Finalized Quotations: 12
+
+Recent Activity
+--------------------------------------------
+RV College Project – Revision 02 uploaded
+Kumar Residence – New quotation created
+ABC Hostel – Revision 03 finalized
+```
+
+---
+
+# 7. CLIENT MANAGEMENT
+
+Create a Client Management module.
+
+Client fields:
+
+```text
+Client ID
+Client Type
+
+Individual
+Company
+Institution
+College
+School
+Other
+
+Client Name
+Company / Institution Name
+
+Primary Contact Name
+Phone Number
+Email
+
+Address
+City
+State
+Country
+PIN Code
+
+GST Number
+
+Notes
+
+Created At
+Updated At
+```
+
+Requirements:
+
+* Create client
+* Edit client
+* View client
+* Search client
+* View all projects associated with client
+
+---
+
+# 8. PROJECT MANAGEMENT
+
+A project is the central business entity.
+
+Each project must contain:
+
+```text
+Project ID
+Project Name
+
+Client
+
+Project Type
+
+New Construction
+Renovation
+Alteration
+Repair
+Commercial
+Residential
+Institutional
+Other
+
+Project Description
+
+Site Address
+
+City
+State
+PIN Code
+
+Project Status
+
+Draft
+Survey
+Quotation Preparation
+Quotation Review
+Quotation Sent
+Revision Requested
+Approved
+Rejected
+On Hold
+Future: Execution
+Completed
+
+Start Date
+Expected Completion Date
+
+Created By
+Created At
+Updated At
+```
+
+Project IDs should be generated automatically.
+
+Example:
+
+```text
+PRJ-2026-0001
+PRJ-2026-0002
+```
+
+The Project Details screen should contain tabs:
+
+```text
+Overview
+Survey
+Quotations
+Materials
+Documents
+Activity
+```
+
+For MVP, Survey and Materials can initially be basic placeholders or minimal implementations, but the database and architecture should support expansion.
+
+---
+
+# 9. QUOTATION MANAGEMENT
+
+Each project can have one logical quotation.
+
+The quotation contains multiple revisions.
+
+Quotation entity:
+
+```text
+Quotation ID
+Project ID
+Quotation Number
+
+Current Revision
+
+Status
+
+Draft
+Processing
+Pending Review
+Approved
+Finalized
+Archived
+
+Created By
+Created At
+Updated At
+```
+
+Example quotation number:
+
+```text
+QT-2026-00125
+```
+
+---
+
+# 10. QUOTATION REVISION MANAGEMENT
+
+Each revision must have its own immutable historical record.
+
+Fields:
+
+```text
+Revision ID
+Quotation ID
+
+Revision Number
+
+Revision Label
+
+Example:
+Rev 01
+Rev 02
+Rev 03
+
+Source File Name
+
+Revision Reason
+
+Revision Notes
+
+Status
+
+Processing
+Draft
+Pending Review
+Approved
+Finalized
+
+Subtotal
+Discount
+Tax
+Grand Total
+
+Created By
+Created At
+
+Approved By
+Approved At
+```
+
+Important rule:
+
+> Once a revision has been finalized, its quotation items and financial values must not be modified directly.
+
+If changes are required:
+
+Create a new revision.
+
+---
+
+# 11. EXCEL UPLOAD FUNCTIONALITY
+
+The application must support:
+
+```text
+.xlsx
+.xls
+.csv
+```
+
+Primary focus for MVP:
+
+```text
+.xlsx
+```
+
+The user must be able to:
+
+1. Select a project
+2. Open the Quotations tab
+3. Click:
+
+```text
+Upload Quotation
+```
+
+The system must ask:
+
+```text
+Is this:
+
+1. First Quotation
+2. New Revision of Existing Quotation
+```
+
+If it is a new revision, automatically associate it with the existing quotation.
+
+The original uploaded Excel file must be stored.
+
+The application must maintain:
+
+```text
+Original File
+File Name
+File Size
+Upload Date
+Uploaded By
+Revision Number
+```
+
+---
+
+# 12. EXCEL PROCESSING ENGINE
+
+The Excel processing engine must not assume that every workbook has exactly the same structure.
+
+The engine should inspect:
+
+* Workbook sheets
+* Sheet names
+* Headers
+* Rows
+* Columns
+* Cell values
+* Formulas
+* Merged cells where relevant
+
+The engine must classify sheets where possible.
+
+Examples:
+
+```text
+Sheet Name                 Suggested Type
+
+Details                    Main Estimate
+Steel Bbs                  Steel Calculation
+Steel 1st Set              Steel Calculation
+Steel 2nd Set              Steel Calculation
+Steel 3rd Set              Steel Calculation
+Plumbing Details           Plumbing Calculation
+Plum Rate                  Rate Sheet
+Chamber Details            Chamber Calculation
+```
+
+Create an internal sheet classification model:
+
+```text
+MAIN_QUOTATION
+CIVIL
+RCC
+STEEL
+PLUMBING
+ELECTRICAL
+FLOORING
+PAINTING
+MATERIAL
+RATE_MASTER
+CALCULATION
+OTHER
+UNKNOWN
+```
+
+The user must be able to manually override an automatically detected sheet type.
+
+---
+
+# 13. EXCEL IMPORT WORKFLOW
+
+The processing flow should be:
+
+```text
+Upload Excel
+      ↓
+Validate File
+      ↓
+Read Workbook
+      ↓
+Detect Sheets
+      ↓
+Detect Headers
+      ↓
+Extract Rows
+      ↓
+Identify Sections
+      ↓
+Identify Quotation Items
+      ↓
+Extract Calculations
+      ↓
+Normalize Units
+      ↓
+Calculate Amounts
+      ↓
+Store Structured Data
+      ↓
+Generate Processing Summary
+      ↓
+User Review
+      ↓
+Confirm Import
+```
+
+Do not automatically commit ambiguous data without user confirmation.
+
+---
+
+# 14. IMPORT REVIEW SCREEN
+
+After processing the Excel, show a review screen.
+
+Example:
+
+```text
+Quotation Import Review
+
+File:
+RV College PG Class Room Quotation.xlsx
+
+Detected Sheets
+
+✓ Details
+  Type: Main Quotation
+
+✓ Steel Bbs
+  Type: Steel Calculation
+
+✓ Plumbing Details
+  Type: Plumbing Calculation
+
+✓ Plum Rate
+  Type: Rate Sheet
+
+? Sheet 7
+  Type: Unknown
+
+[Change Type]
+```
+
+Also show:
+
+```text
+Items Detected: 125
+Sections Detected: 8
+Calculation Rows: 342
+Potential Errors: 3
+```
+
+The user must be able to:
+
+* Approve import
+* Edit detected information
+* Ignore a sheet
+* Change sheet type
+* Cancel import
+
+---
+
+# 15. QUOTATION SECTION MODEL
+
+A quotation can contain sections.
+
+Examples:
+
+```text
+A. Earth Work
+B. PCC Work
+C. RCC Work
+D. Steel Work
+E. Brick Work
+F. Plastering
+G. Flooring
+H. Plumbing
+I. Electrical
+J. Painting
+K. Other Work
+```
+
+Each section must contain:
+
+```text
+Section ID
+Revision ID
+
+Parent Section ID
+
+Section Code
+
+Example:
+A
+B
+C
+1
+1.1
+
+Section Name
+
+Section Type
+
+Display Order
+
+Remarks
+```
+
+Nested sections must be supported.
+
+Example:
+
+```text
+Civil Work
+   ├── Earth Work
+   ├── PCC
+   └── RCC
+
+RCC
+   ├── Footing
+   ├── Column
+   ├── Beam
+   └── Slab
+```
+
+---
+
+# 16. QUOTATION ITEM DATA MODEL
+
+Each quotation line item must support:
+
+```text
+Item ID
+
+Revision ID
+Section ID
+
+Internal Item Code
+
+Reference Code
+
+Display Order
+
+Description
+
+Category
+Subcategory
+
+Quantity
+
+Unit
+
+Material Rate
+Labour Rate
+Other Cost
+
+Overhead Percentage
+Profit Percentage
+
+Unit Rate
+
+Amount
+
+Remarks
+
+Source Sheet
+Source Row
+
+Created At
+Updated At
+```
+
+Examples of units:
+
+```text
+Nos
+Cft
+Sqft
+Rft
+Kg
+Ton
+Bag
+Litre
+Cum
+Sqm
+Job
+LS
+```
+
+The system should normalize units internally but preserve the original unit from the uploaded quotation.
+
+---
+
+# 17. QUANTITY CALCULATION MODEL
+
+A critical feature is preserving how quantities are calculated.
+
+Do not only store the final quantity.
+
+Example:
+
+```text
+Nos = 1
+Length = 28
+Breadth = 8
+Depth = 5
+
+Formula:
+
+Nos × Length × Breadth × Depth
+
+Result:
+
+1120 Cft
+```
+
+The application must support:
+
+```text
+Calculation ID
+
+Quotation Item ID
+
+Parameter Name
+Parameter Value
+
+Example:
+
+Nos = 1
+Length = 28
+Breadth = 8
+Depth = 5
+
+Formula Expression
+
+Calculated Result
+
+Unit
+
+Source Cell / Row
+```
+
+The system must preserve:
+
+1. Input values
+2. Formula
+3. Final quantity
+
+Where Excel formulas exist, store the formula if possible.
+
+Example:
+
+```text
+= B10 * C10 * D10 * E10
+```
+
+Also create a normalized business expression where possible:
+
+```text
+Nos × Length × Breadth × Depth
+```
+
+---
+
+# 18. QUOTATION ITEM USER INTERFACE
+
+Each item should be editable.
+
+Example:
+
+```text
+------------------------------------------------
+
+Item:
+Earthwork Excavation
+
+Reference:
+F1
+
+Description:
+Earthwork excavation in loose soil
+
+Calculation
+
+Nos       [1]
+Length    [28]
+Breadth   [8]
+Depth     [5]
+
+Formula:
+
+Nos × Length × Breadth × Depth
+
+Quantity:
+
+1120
+
+Unit:
+
+Cft
+
+Rate:
+
+₹ 25
+
+Amount:
+
+₹ 28,000
+
+------------------------------------------------
+
+[Save]
+
+[Delete Item]
+```
+
+The amount must automatically recalculate when quantity or rate changes.
+
+---
+
+# 19. REVISION IMPORT AND COMPARISON
+
+This is the most important business feature.
+
+When Revision 02 is uploaded, the system must compare it with Revision 01.
+
+The comparison process:
+
+```text
+Revision 01
+      +
+Revision 02
+      ↓
+Item Matching Engine
+      ↓
+Change Detection
+      ↓
+Review Screen
+      ↓
+User Confirmation
+      ↓
+Save Revision 02
+```
+
+---
+
+# 20. ITEM MATCHING STRATEGY
+
+Do not compare items only by exact description.
+
+Use a multi-stage matching strategy.
+
+## Stage 1 – Exact Internal ID
+
+If an Internal Item ID exists:
+
+```text
+Match directly.
+```
+
+Confidence:
+
+```text
+100%
+```
+
+---
+
+## Stage 2 – Reference Code
+
+Example:
+
+```text
+F1
+C1
+B2
+```
+
+If reference codes match and section is compatible, treat as a strong match.
+
+---
+
+## Stage 3 – Normalized Description
+
+Normalize:
+
+* Lowercase
+* Remove extra spaces
+* Normalize inch notation
+* Normalize abbreviations
+* Remove punctuation where appropriate
+
+Example:
+
+```text
+3/4" UPVC Pipe
+```
+
+and:
+
+```text
+3/4 inch UPVC pipe
+```
+
+should have a high similarity.
+
+---
+
+## Stage 4 – Section + Description Similarity
+
+Compare:
+
+```text
+Section
+Category
+Description
+Unit
+```
+
+Use deterministic similarity before using AI.
+
+---
+
+## Stage 5 – AI Assisted Matching
+
+Only use AI or semantic similarity when deterministic matching is uncertain.
+
+The AI should return:
+
+```text
+Matched Item ID
+Confidence Score
+Reason
+```
+
+Example:
+
+```text
+Item A:
+Supply and laying 3/4 inch UPVC pipe
+
+Item B:
+Providing and fixing 3/4" UPVC pipe including fittings
+
+Match Confidence:
+92%
+
+Reason:
+Same pipe diameter, material and work purpose.
+```
+
+Do not automatically accept low-confidence matches.
+
+---
+
+# 21. MATCH CONFIDENCE RULES
+
+Use configurable thresholds.
+
+Example:
+
+```text
+Confidence >= 95%
+Automatically matched
+
+Confidence 80% – 94%
+Matched but highlighted for review
+
+Confidence 50% – 79%
+User confirmation required
+
+Confidence < 50%
+Treat as new item unless manually matched
+```
+
+The thresholds must be configurable.
+
+---
+
+# 22. CHANGE TYPES
+
+Every comparison must classify items as:
+
+```text
+ADDED
+REMOVED
+MODIFIED
+UNCHANGED
+POSSIBLE_MATCH
+```
+
+---
+
+# 23. MODIFIED ITEM DETECTION
+
+A matched item should be marked as MODIFIED if any important field changes.
+
+Compare:
+
+```text
+Description
+Quantity
+Unit
+Material Rate
+Labour Rate
+Unit Rate
+Amount
+Calculation Parameters
+Specifications
+```
+
+Example:
+
+```text
+Revision 01
+
+Bathroom Construction
+Quantity: 10
+Rate: ₹50,000
+
+Revision 02
+
+Bathroom Construction
+Quantity: 15
+Rate: ₹50,000
+```
+
+Result:
+
+```text
+MODIFIED
+
+Quantity:
+10 → 15
+
+Impact:
++ ₹2,50,000
+```
+
+---
+
+# 24. REVISION COMPARISON SCREEN
+
+Create a professional comparison UI.
+
+Example:
+
+```text
+Quotation Revision Comparison
+
+Revision 01
+₹42,50,000
+
+Revision 02
+₹45,20,000
+
+Difference
+
++₹2,70,000
+
+---------------------------------------------------
+
+ADDED ITEMS
+
+Item                     Amount
+
+Electrical Work          +₹1,20,000
+Additional Bathroom      +₹2,50,000
+
+---------------------------------------------------
+
+MODIFIED ITEMS
+
+Item                  Old        New        Difference
+
+Flooring Qty          1000       1250       +250
+UPVC Pipe             450        600        +150
+
+---------------------------------------------------
+
+REMOVED ITEMS
+
+Old External Work                          -₹75,000
+
+---------------------------------------------------
+
+UNCHANGED
+
+42 Items
+```
+
+The user must be able to:
+
+* Expand an item
+* View old value
+* View new value
+* View calculation difference
+* Accept match
+* Reject match
+* Manually map an old item to a new item
+* Mark as new
+* Mark as removed
+
+---
+
+# 25. ITEM CHANGE DETAILS
+
+For modified items, show field-level differences.
+
+Example:
+
+```text
+Item:
+UPVC Pipe
+
+---------------------------------------
+
+Field              Rev 01       Rev 02
+
+Description        Same         Same
+
+Quantity           450          600
+
+Unit               Rft          Rft
+
+Material Rate      ₹110         ₹115
+
+Labour Rate        ₹25          ₹25
+
+Total Amount       ₹60,750      ₹84,000
+```
+
+Calculation differences should also be visible.
+
+Example:
+
+```text
+Length
+
+Revision 01:
+50 × 9
+
+Revision 02:
+60 × 10
+```
+
+---
+
+# 26. REVISION APPROVAL WORKFLOW
+
+Revision status workflow:
+
+```text
+UPLOADED
+    ↓
+PROCESSING
+    ↓
+REVIEW_REQUIRED
+    ↓
+DRAFT
+    ↓
+APPROVED
+    ↓
+FINALIZED
+```
+
+The user should be able to:
+
+```text
+Save as Draft
+
+Approve Revision
+
+Finalize Revision
+
+Create Next Revision
+```
+
+A finalized revision cannot be edited.
+
+---
+
+# 27. MANUAL QUOTATION EDITING
+
+After importing a quotation, users must be able to:
+
+* Add section
+* Delete section
+* Rename section
+* Add item
+* Delete item
+* Edit item
+* Change quantity
+* Change rate
+* Change calculation
+* Move item between sections
+* Add remarks
+
+Important:
+
+If a finalized revision is changed:
+
+The system must require creation of a new revision.
+
+---
+
+# 28. ADD ITEM FUNCTIONALITY
+
+The user must be able to manually add:
+
+```text
+Section
+Description
+
+Quantity
+Unit
+
+Material Rate
+Labour Rate
+Other Cost
+
+Unit Rate
+
+Amount
+
+Calculation Details
+
+Remarks
+```
+
+New manually added items must be marked as:
+
+```text
+Source Type:
+
+MANUAL
+```
+
+Imported items:
+
+```text
+Source Type:
+
+EXCEL_IMPORT
+```
+
+Future:
+
+```text
+AI_GENERATED
+TEMPLATE
+RATE_MASTER
+```
+
+---
+
+# 29. DELETE ITEM FUNCTIONALITY
+
+Items should not be permanently deleted from finalized revisions.
+
+For draft revisions:
+
+Soft delete is preferred.
+
+Store:
+
+```text
+Is Deleted
+Deleted By
+Deleted At
+```
+
+For revision comparison, removed items must remain visible historically.
+
+---
+
+# 30. MATERIAL MODEL
+
+The MVP should establish a material model even if full procurement is not yet implemented.
+
+Material fields:
+
+```text
+Material ID
+
+Material Code
+
+Material Name
+
+Category
+
+Subcategory
+
+Default Unit
+
+Brand
+
+Specification
+
+Description
+```
+
+Examples:
+
+```text
+Cement OPC 53 Grade
+
+Steel 8mm
+
+Steel 10mm
+
+Steel 12mm
+
+UPVC Pipe 3/4 inch
+
+Floor Tile 2x2
+
+Wall Tile
+```
+
+---
+
+# 31. MATERIAL REQUIREMENT EXTRACTION
+
+The system should support linking quotation items to materials.
+
+Example:
+
+```text
+Quotation Item:
+
+RCC Concrete
+
+Materials:
+
+Cement
+Sand
+Aggregate
+Steel
+```
+
+Initially, this relationship may be manually maintained.
+
+Future versions can use:
+
+* Material consumption templates
+* BOM calculations
+* AI-assisted material extraction
+
+The architecture should support:
+
+```text
+Quotation Item
+       ↓
+Material Requirement
+       ↓
+Quantity
+       ↓
+Unit
+```
+
+---
+
+# 32. RATE MASTER
+
+Create a Rate Master module.
+
+Fields:
+
+```text
+Rate ID
+
+Item / Material
+
+Unit
+
+Material Cost
+
+Labour Cost
+
+Other Cost
+
+Overhead
+
+Profit
+
+Final Rate
+
+Effective From
+
+Effective To
+
+Created By
+Created At
+```
+
+Important rule:
+
+Quotation rates must be snapshots.
+
+Example:
+
+Rate Master changes tomorrow:
+
+```text
+Cement Rate
+₹420 → ₹450
+```
+
+Old quotations must continue to show:
+
+```text
+₹420
+```
+
+The quotation revision must store its own rate value.
+
+---
+
+# 33. DASHBOARD USER INTERFACE REQUIREMENTS
+
+Use a clean, professional business application design.
+
+The application should feel like:
+
+* Modern ERP
+* Construction management platform
+* Enterprise business software
+
+Avoid:
+
+* Excessive gradients
+* Gaming-style UI
+* Excessive animations
+* Unnecessary decorative components
+
+Use:
+
+* Clear typography
+* Data tables
+* Tabs
+* Side navigation
+* Breadcrumbs
+* Status badges
+* Expandable rows
+* Search
+* Filters
+* Pagination
+
+---
+
+# 34. MAIN NAVIGATION
+
+Suggested navigation:
+
+```text
+Dashboard
+
+Projects
+
+Clients
+
+Quotations
+
+Rate Master
+
+Materials
+
+Documents
+
+Reports
+
+Settings
+```
+
+For MVP, Reports and some Settings can be placeholders.
+
+---
+
+# 35. PROJECT DETAILS SCREEN
+
+Suggested layout:
+
+```text
+-----------------------------------------------------
+
+← Projects
+
+RV College PG Classroom Project
+
+Project ID: PRJ-2026-0001
+
+Status: Quotation Review
+
+[Edit Project]
+
+-----------------------------------------------------
+
+Overview | Survey | Quotations | Materials | Documents | Activity
+
+-----------------------------------------------------
+
+Project Information
+
+Client
+Sri Ramakrishna Multi Speciality Hospital
+
+Project Type
+Institutional Construction
+
+Location
+RV College
+
+Created
+22 July 2026
+
+-----------------------------------------------------
+```
+
+---
+
+# 36. QUOTATION LIST SCREEN
+
+Inside a project:
+
+```text
+Quotations
+
+Quotation Number:
+QT-2026-00125
+
+Current Revision:
+Rev 02
+
+Status:
+Pending Review
+
+------------------------------------------------
+
+Revision      Date          Amount        Status
+
+Rev 01        22-Jul-2026   ₹42,50,000    Finalized
+
+Rev 02        05-Aug-2026   ₹45,20,000    Pending Review
+
+------------------------------------------------
+
+[Upload New Revision]
+```
+
+---
+
+# 37. QUOTATION DETAIL SCREEN
+
+The quotation detail screen must support:
+
+```text
+Overview
+
+Items
+
+Calculations
+
+Materials
+
+Revision Comparison
+
+Documents
+
+Activity
+```
+
+The Items tab should support:
+
+* Search
+* Filter by section
+* Filter by change status
+* Sort
+* Inline editing where appropriate
+
+---
+
+# 38. SEARCH
+
+Global search should eventually support:
+
+```text
+Project Name
+Project ID
+Client Name
+Quotation Number
+Item Description
+Reference Code
+```
+
+For MVP, project/client/quotation search is mandatory.
+
+---
+
+# 39. AUDIT TRAIL
+
+All important actions must be recorded.
+
+Example:
+
+```text
+User A created Project
+
+User B uploaded Revision 01
+
+User B changed Quantity:
+1000 → 1250
+
+User A approved Revision 02
+```
+
+Audit fields:
+
+```text
+Audit ID
+
+Entity Type
+Entity ID
+
+Action
+
+Old Value
+New Value
+
+User ID
+
+Timestamp
+```
+
+Actions:
+
+```text
+CREATE
+UPDATE
+DELETE
+UPLOAD
+IMPORT
+APPROVE
+FINALIZE
+```
+
+---
+
+# 40. USER AND AUTHORIZATION FOUNDATION
+
+Implement basic authentication and role-based authorization.
+
+Initial roles:
+
+```text
+ADMIN
+
+BUSINESS_OWNER
+
+PROJECT_MANAGER
+
+QUANTITY_SURVEYOR
+
+ENGINEER
+
+VIEWER
+```
+
+Example permissions:
+
+### ADMIN
+
+Full access.
+
+### BUSINESS_OWNER
+
+View all projects and quotations.
+
+Approve and finalize quotations.
+
+### PROJECT_MANAGER
+
+Manage assigned projects.
+
+### QUANTITY_SURVEYOR
+
+Create and edit quotations.
+
+Upload revisions.
+
+Cannot finalize.
+
+### VIEWER
+
+Read-only access.
+
+The permission model should be extensible.
+
+---
+
+# 41. DATABASE REQUIREMENTS
+
+Use PostgreSQL.
+
+Use UUID or properly generated IDs internally.
+
+Suggested tables:
+
+```text
+users
+
+roles
+permissions
+user_roles
+
+clients
+
+projects
+project_sites
+
+quotations
+quotation_revisions
+
+quotation_sections
+
+quotation_items
+
+quotation_item_calculations
+
+materials
+
+quotation_materials
+
+rate_master
+rate_history
+
+uploaded_documents
+
+revision_item_matches
+
+revision_changes
+
+audit_logs
+```
+
+Use foreign keys.
+
+Use indexes for:
+
+```text
+Project ID
+
+Client ID
+
+Quotation Number
+
+Revision Number
+
+Internal Item Code
+
+Reference Code
+
+Description search
+```
+
+---
+
+# 42. DATABASE RELATIONSHIP
+
+Core relationship:
+
+```text
+Client
+  │
+  └── Projects
+        │
+        └── Quotations
+              │
+              └── Revisions
+                    │
+                    ├── Sections
+                    │
+                    ├── Items
+                    │       │
+                    │       ├── Calculations
+                    │       │
+                    │       └── Materials
+                    │
+                    └── Revision Changes
+```
+
+---
+
+# 43. API REQUIREMENTS
+
+Build REST APIs.
+
+Example API groups:
+
+## Clients
+
+```text
+POST   /api/clients
+GET    /api/clients
+GET    /api/clients/{id}
+PUT    /api/clients/{id}
+DELETE /api/clients/{id}
+```
+
+## Projects
+
+```text
+POST   /api/projects
+GET    /api/projects
+GET    /api/projects/{id}
+PUT    /api/projects/{id}
+```
+
+## Quotations
+
+```text
+POST /api/projects/{projectId}/quotations
+
+GET /api/quotations/{id}
+
+GET /api/quotations/{id}/revisions
+```
+
+## Upload
+
+```text
+POST /api/quotations/{quotationId}/revisions/upload
+```
+
+The upload API should create an asynchronous processing job.
+
+---
+
+# 44. ASYNCHRONOUS EXCEL PROCESSING
+
+Do not keep the HTTP request open while processing a large workbook.
+
+Use a background job architecture.
+
+Example:
+
+```text
+Frontend
+    ↓
+Upload API
+    ↓
+Store File
+    ↓
+Create Import Job
+    ↓
+Return Job ID
+
+Background Worker
+    ↓
+Parse Workbook
+    ↓
+Extract Data
+    ↓
+Store Processing Result
+
+Frontend
+    ↓
+Poll Job Status
+or
+WebSocket / Server Sent Events
+```
+
+Suggested states:
+
+```text
+QUEUED
+PROCESSING
+COMPLETED
+FAILED
+REVIEW_REQUIRED
+```
+
+For MVP, polling is acceptable.
+
+---
+
+# 45. EXCEL FORMULA HANDLING
+
+The system must handle Excel formulas carefully.
+
+Requirements:
+
+1. Preserve original formula where possible.
+2. Preserve calculated value.
+3. Do not blindly trust formula values if the workbook contains stale cached values.
+4. Clearly indicate if a formula could not be interpreted.
+
+Store:
+
+```text
+Original Formula
+
+Example:
+
+=B10*C10*D10
+
+Calculated Value
+
+Normalized Expression
+
+Example:
+
+Length × Breadth × Depth
+```
+
+Do not attempt to support every Excel function in MVP.
+
+Support common arithmetic operations:
+
+```text
++
+-
+*
+/
+()
+SUM
+```
+
+Unsupported formulas should be stored and flagged.
+
+---
+
+# 46. UNIT NORMALIZATION
+
+Support unit aliases.
+
+Examples:
+
+```text
+Sq.ft
+Sq Ft
+SQFT
+Square Feet
+
+→ SQFT
+```
+
+```text
+Cft
+Cu.ft
+Cubic Feet
+
+→ CFT
+```
+
+```text
+Running Feet
+Rft
+R.Ft
+
+→ RFT
+```
+
+Store:
+
+```text
+Original Unit
+
+Normalized Unit
+```
+
+---
+
+# 47. IMPORT ERROR HANDLING
+
+The application must not silently fail.
+
+Possible errors:
+
+```text
+Unsupported File
+
+Password Protected File
+
+Corrupt Workbook
+
+Empty Sheet
+
+Unable to Detect Header
+
+Invalid Numeric Value
+
+Unsupported Formula
+
+Merged Cell Complexity
+
+Duplicate Rows
+```
+
+Show user-friendly messages.
+
+Example:
+
+```text
+We could not automatically identify the item header
+in the sheet "Steel Calculation".
+
+Please select the columns manually.
+```
+
+---
+
+# 48. COLUMN MAPPING
+
+If the Excel structure cannot be automatically understood, provide a manual mapping screen.
+
+Example:
+
+```text
+Excel Column       Application Field
+
+Column A           Reference Code
+
+Column B           Description
+
+Column C           Quantity
+
+Column D           Unit
+
+Column E           Rate
+
+Column F           Amount
+```
+
+The user can save mappings as reusable templates.
+
+Future:
+
+```text
+Quotation Template
+Client Template
+Estimator Template
+```
+
+---
+
+# 49. REVISION CHANGE DATABASE MODEL
+
+Create a structured revision comparison model.
+
+Example:
+
+```text
+Revision Change ID
+
+Old Revision ID
+New Revision ID
+
+Old Item ID
+New Item ID
+
+Match Confidence
+
+Match Method
+
+EXACT_ID
+REFERENCE_CODE
+DESCRIPTION
+RULE_BASED
+AI
+MANUAL
+
+Change Type
+
+ADDED
+REMOVED
+MODIFIED
+UNCHANGED
+
+Old Snapshot
+New Snapshot
+
+Created At
+Confirmed By
+Confirmed At
+```
+
+Store old and new snapshots as JSONB if useful.
+
+---
+
+# 50. AI ASSISTED MATCHING ARCHITECTURE
+
+AI should be optional and modular.
+
+The application must work without an AI provider.
+
+Create an abstraction:
+
+```text
+ItemMatchingService
+```
+
+Possible implementations:
+
+```text
+DeterministicItemMatchingService
+
+SemanticItemMatchingService
+
+LLMItemMatchingService
+```
+
+The deterministic method must always run first.
+
+AI should only be called for ambiguous cases.
+
+The AI provider must be configurable.
+
+Potential future providers:
+
+```text
+OpenAI
+
+Anthropic
+
+Local Ollama Model
+```
+
+Do not hard-code a provider.
+
+---
+
+# 51. AI SAFETY RULE
+
+AI must never silently alter financial values.
+
+AI may:
+
+* Suggest item matches
+* Suggest category
+* Suggest section
+* Suggest material mapping
+
+AI may not automatically:
+
+* Change quantity
+* Change rate
+* Change amount
+* Delete quotation items
+* Finalize a revision
+
+All AI-generated suggestions must be reviewable.
+
+---
+
+# 52. DOCUMENT STORAGE
+
+Store original uploaded documents separately from structured data.
+
+Supported document metadata:
+
+```text
+Document ID
+
+Project ID
+
+Quotation Revision ID
+
+Document Type
+
+Original File Name
+
+Stored File Name
+
+File Path / Object Key
+
+File Size
+
+Mime Type
+
+Uploaded By
+
+Uploaded At
+```
+
+Document types:
+
+```text
+QUOTATION_EXCEL
+ARCHITECTURAL_DRAWING
+SITE_PHOTO
+CLIENT_DOCUMENT
+OTHER
+```
+
+---
+
+# 53. EXPORT FUNCTIONALITY
+
+MVP must support:
+
+## Export to Excel
+
+The user should be able to export:
+
+* Current quotation
+* Specific revision
+* Revision comparison
+
+## Export to PDF
+
+Generate a professional quotation PDF.
+
+PDF should include:
+
+```text
+Company Information
+
+Client Information
+
+Project Information
+
+Quotation Number
+
+Revision Number
+
+Date
+
+Sections
+
+Items
+
+Quantity
+
+Unit
+
+Rate
+
+Amount
+
+Subtotal
+
+Tax if applicable
+
+Grand Total
+
+Terms and Conditions
+
+Signature Area
+```
+
+PDF templates should be configurable later.
+
+---
+
+# 54. BUSINESS RULES
+
+Implement the following rules.
+
+### Rule 1
+
+A project belongs to one client.
+
+### Rule 2
+
+A quotation belongs to one project.
+
+### Rule 3
+
+A quotation can have multiple revisions.
+
+### Rule 4
+
+Revision numbers must be sequential.
+
+Example:
+
+```text
+Rev 01
+Rev 02
+Rev 03
+```
+
+### Rule 5
+
+Finalized revisions are immutable.
+
+### Rule 6
+
+Changing a finalized revision requires creating a new revision.
+
+### Rule 7
+
+The original uploaded Excel must always be retained.
+
+### Rule 8
+
+Revision comparisons must be reproducible.
+
+Store the comparison results rather than recalculating differently later.
+
+### Rule 9
+
+Rates must be snapshotted into quotation items.
+
+### Rule 10
+
+AI suggestions must require user confirmation when confidence is below the configured automatic threshold.
+
+---
+
+# 55. VALIDATION RULES
+
+Validate:
+
+```text
+Project Name – Required
+
+Client – Required
+
+Quotation – Must belong to project
+
+Revision Number – Unique within quotation
+
+Quantity – Numeric
+
+Rate – Numeric
+
+Amount – Calculated
+
+Unit – Required for measurable items
+```
+
+Support decimal quantities.
+
+Example:
+
+```text
+1.5
+25.75
+0.25
+```
+
+Do not assume quantities are always integers.
+
+---
+
+# 56. TECHNOLOGY STACK
+
+Use the following preferred architecture.
+
+## Frontend
+
+```text
+React
+TypeScript
+Vite
+Material UI
+TanStack Query
+TanStack Table
+React Hook Form
+Zod
+```
+
+## Backend
+
+```text
+Python
+FastAPI
+SQLAlchemy
+Pydantic
+Alembic
+```
+
+## Database
+
+```text
+PostgreSQL
+```
+
+## Background Jobs
+
+Use one of:
+
+```text
+Celery + Redis
+```
+
+or:
+
+```text
+FastAPI-compatible background worker architecture
+```
+
+For a production-ready design, prefer:
+
+```text
+Celery + Redis
+```
+
+if complexity remains manageable.
+
+## Excel Processing
+
+```text
+openpyxl
+pandas where appropriate
+```
+
+## File Storage
+
+Development:
+
+```text
+MinIO or local file storage abstraction
+```
+
+Production-ready abstraction:
+
+```text
+S3-compatible object storage
+```
+
+---
+
+# 57. ARCHITECTURE
+
+Use a modular architecture.
+
+Suggested backend structure:
+
+```text
+backend/
+
+app/
+
+  api/
+    clients.py
+    projects.py
+    quotations.py
+    revisions.py
+    uploads.py
+
+  models/
+
+  schemas/
+
+  services/
+
+    project_service.py
+
+    quotation_service.py
+
+    revision_service.py
+
+    excel_import_service.py
+
+    item_matching_service.py
+
+    calculation_service.py
+
+  repositories/
+
+  workers/
+
+  core/
+
+  db/
+
+  tests/
+```
+
+Frontend:
+
+```text
+frontend/
+
+src/
+
+  pages/
+
+  components/
+
+  features/
+
+    clients/
+
+    projects/
+
+    quotations/
+
+    revisions/
+
+    excel-import/
+
+  services/
+
+  hooks/
+
+  types/
+```
+
+Use feature-based organization where practical.
+
+---
+
+# 58. API DOCUMENTATION
+
+FastAPI OpenAPI documentation must be enabled.
+
+Provide:
+
+```text
+/swagger
+```
+
+or the framework's standard documentation route.
+
+Document:
+
+* Request models
+* Response models
+* Validation errors
+* Authentication requirements
+
+---
+
+# 59. TESTING REQUIREMENTS
+
+Create automated tests for critical business logic.
+
+Must test:
+
+## Excel Import
+
+* Valid Excel
+* Empty Excel
+* Invalid file
+* Missing headers
+
+## Revision Matching
+
+* Exact match
+* Reference code match
+* Description similarity
+* Added item
+* Removed item
+* Modified quantity
+* Modified rate
+* Unchanged item
+
+## Business Rules
+
+* Cannot modify finalized revision
+* Revision numbers are sequential
+* Quotation belongs to correct project
+
+## API
+
+Test major CRUD endpoints.
+
+---
+
+# 60. DEVELOPMENT ENVIRONMENT
+
+Provide:
+
+```text
+docker-compose.yml
+```
+
+The system should start with:
+
+```bash
+docker compose up --build
+```
+
+Required services:
+
+```text
+frontend
+
+backend
+
+postgres
+
+redis
+
+minio
+```
+
+If MinIO or Redis is too heavy for the initial development setup, keep them modular and clearly document how to enable them.
+
+---
+
+# 61. ENVIRONMENT VARIABLES
+
+Provide an example:
+
+```text
+.env.example
+```
+
+Example variables:
+
+```text
+DATABASE_URL=
+
+REDIS_URL=
+
+STORAGE_TYPE=
+
+S3_ENDPOINT=
+
+S3_ACCESS_KEY=
+
+S3_SECRET_KEY=
+
+S3_BUCKET=
+
+JWT_SECRET=
+
+AI_PROVIDER=
+
+AI_API_KEY=
+
+AI_MODEL=
+```
+
+Never commit secrets.
+
+---
+
+# 62. INITIAL DEMO DATA
+
+Provide seed data.
+
+Example:
+
+```text
+Client:
+RV College
+
+Project:
+RV College PG Classroom Alteration
+
+Quotation:
+QT-2026-0001
+
+Revision 01
+
+Revision 02
+```
+
+Include sample quotation items demonstrating:
+
+* Added item
+* Removed item
+* Modified item
+* Unchanged item
+
+---
+
+# 63. IMPLEMENTATION PHASES
+
+Build the application in phases.
+
+## Phase 1 – Foundation
+
+Implement:
+
+* Docker environment
+* PostgreSQL
+* Authentication foundation
+* User roles
+* Client CRUD
+* Project CRUD
+* Basic dashboard
+
+Acceptance:
+
+User can create a client and project.
+
+---
+
+## Phase 2 – Quotation Core
+
+Implement:
+
+* Quotation creation
+* Revision model
+* Sections
+* Items
+* Calculations
+* Manual editing
+
+Acceptance:
+
+User can manually create a structured quotation.
+
+---
+
+## Phase 3 – Excel Import
+
+Implement:
+
+* File upload
+* Workbook inspection
+* Sheet detection
+* Header detection
+* Column mapping
+* Item extraction
+* Calculation extraction
+* Import review
+
+Acceptance:
+
+User can upload a construction quotation Excel and review structured data before saving.
+
+---
+
+## Phase 4 – Revision Comparison
+
+Implement:
+
+* Revision upload
+* Deterministic matching
+* Confidence scoring
+* Change detection
+* Comparison UI
+* Manual matching
+
+Acceptance:
+
+User can upload Rev 02 and compare it against Rev 01.
+
+---
+
+## Phase 5 – Finalization and Export
+
+Implement:
+
+* Revision approval
+* Revision finalization
+* Audit log
+* Excel export
+* PDF export
+
+Acceptance:
+
+A finalized quotation can be exported and its history preserved.
+
+---
+
+# 64. NON-FUNCTIONAL REQUIREMENTS
+
+The system must be:
+
+### Reliable
+
+Never silently lose uploaded files or quotation history.
+
+### Auditable
+
+Important changes must be tracked.
+
+### Extensible
+
+Future modules should be easy to add.
+
+### Secure
+
+Use authentication and authorization.
+
+### Maintainable
+
+Use clean architecture and meaningful naming.
+
+### Performant
+
+Large Excel processing must not block normal API requests.
+
+### User Friendly
+
+Construction business users may not be highly technical.
+
+Avoid requiring technical knowledge.
+
+---
+
+# 65. FUTURE MODULES – DO NOT IMPLEMENT NOW
+
+The architecture should support future expansion.
+
+Future modules may include:
+
+```text
+Site Survey
+
+Architectural Drawings
+
+Material Requirement Planning
+
+Purchase Requests
+
+Purchase Orders
+
+Vendor Management
+
+Inventory
+
+Material Stock
+
+Material Issue to Site
+
+Labour Management
+
+Contractor Management
+
+Daily Site Progress
+
+Work Orders
+
+Billing
+
+Client Invoices
+
+Payments
+
+Expense Tracking
+
+Project Costing
+
+Budget vs Actual
+
+Profitability
+
+Equipment Management
+
+Attendance
+
+Payroll
+
+Document Management
+
+Mobile Application
+
+AI Quantity Estimation
+```
+
+Do not implement these modules in the MVP.
+
+However, do not make architectural decisions that prevent them from being added later.
+
+---
+
+# 66. IMPORTANT USER EXPERIENCE REQUIREMENT
+
+The primary users may currently be comfortable with Excel.
+
+Therefore, the application must not force users to abandon familiar workflows immediately.
+
+The application should allow:
+
+```text
+Excel Upload
+        ↓
+Automatic Processing
+        ↓
+Review
+        ↓
+Structured Application Data
+        ↓
+Manual Editing
+        ↓
+Revision Management
+        ↓
+Excel/PDF Export
+```
+
+The goal is to gradually move the business from Excel-based management to a structured digital system.
+
+---
+
+# 67. ACCEPTANCE CRITERIA
+
+The MVP will be considered complete when the following scenario works.
+
+## Scenario
+
+### Step 1
+
+Create Client:
+
+```text
+RV College
+```
+
+### Step 2
+
+Create Project:
+
+```text
+RV College PG Classroom Alteration
+```
+
+### Step 3
+
+Upload:
+
+```text
+Revision 01 Excel Quotation
+```
+
+### Step 4
+
+The system:
+
+* Stores original Excel
+* Detects sheets
+* Extracts sections
+* Extracts quotation items
+* Extracts quantities
+* Extracts rates
+* Extracts amounts
+* Preserves calculations where possible
+
+### Step 5
+
+User reviews and confirms.
+
+### Step 6
+
+Revision 01 is saved.
+
+### Step 7
+
+Upload:
+
+```text
+Revision 02 Excel Quotation
+```
+
+### Step 8
+
+The system compares Revision 02 against Revision 01.
+
+### Step 9
+
+The system displays:
+
+```text
+Added Items
+
+Removed Items
+
+Modified Items
+
+Unchanged Items
+
+Possible Matches
+```
+
+### Step 10
+
+The user reviews ambiguous matches.
+
+### Step 11
+
+The user confirms.
+
+### Step 12
+
+Revision 02 is saved.
+
+### Step 13
+
+Both Revision 01 and Revision 02 remain available permanently.
+
+### Step 14
+
+The user can view:
+
+```text
+Revision History
+
+Item Changes
+
+Financial Difference
+
+Quantity Difference
+
+Rate Difference
+```
+
+### Step 15
+
+The user can finalize a revision and export it.
+
+---
+
+# 68. CODING AGENT EXECUTION INSTRUCTIONS
+
+Before writing major application code:
+
+1. Analyze the existing repository.
+2. Create a proposed architecture.
+3. Create the database schema.
+4. Create migrations.
+5. Implement backend domain models.
+6. Implement APIs.
+7. Implement frontend.
+8. Implement Excel parsing.
+9. Implement revision comparison.
+10. Add tests.
+
+Do not jump directly into creating UI components without implementing the domain model.
+
+Do not use mock data as a replacement for backend functionality.
+
+Do not hard-code quotation structures specific to one Excel workbook.
+
+However, use the provided real construction quotation workbook as a reference test case.
+
+The Excel importer must be configurable enough to handle different quotation structures.
+
+---
+
+# 69. DEVELOPMENT QUALITY RULES
+
+Follow these rules.
+
+### No Business Logic in UI
+
+Business rules must reside in backend services.
+
+### No Direct Database Access from Frontend
+
+All data access must use APIs.
+
+### No Hard-Coded IDs
+
+Generate IDs properly.
+
+### No Silent Errors
+
+Return structured errors.
+
+### No Destructive Revision Updates
+
+Historical revisions must remain intact.
+
+### No AI Dependency for Core Functionality
+
+The application must work without an LLM.
+
+### No Financial Changes Without User Confirmation
+
+Especially for imported or AI-matched data.
+
+### No Giant Monolithic Service
+
+Split services by domain.
+
+---
+
+# 70. REQUIRED PROJECT DOCUMENTATION
+
+Create:
+
+```text
+README.md
+```
+
+Include:
+
+* Project overview
+* Architecture
+* Technology stack
+* Prerequisites
+* Local setup
+* Docker setup
+* Environment variables
+* Running tests
+
+Also create:
+
+```text
+docs/architecture.md
+docs/database.md
+docs/excel-import.md
+docs/revision-matching.md
+docs/api.md
+```
+
+---
+
+# 71. FINAL DELIVERABLE
+
+The final application must include:
+
+```text
+Working React Frontend
+
+Working FastAPI Backend
+
+PostgreSQL Database
+
+Database Migrations
+
+Excel Upload
+
+Excel Processing
+
+Structured Quotation Storage
+
+Quotation Revision Management
+
+Revision Comparison
+
+Added / Removed / Modified / Unchanged Detection
+
+Manual Match Review
+
+Calculation Storage
+
+Audit Trail
+
+Role Foundation
+
+Excel Export
+
+PDF Export
+
+Docker Setup
+
+Automated Tests
+
+Complete Documentation
+```
+
+---
+
+# 72. FINAL INSTRUCTION TO THE CODING AGENT
+
+Build this application as a real business system, not as a demonstration.
+
+Prioritize correctness of:
+
+1. Construction quotation data
+2. Quantity calculations
+3. Financial amounts
+4. Revision history
+5. Auditability
+
+The application must preserve the original Excel workflow while progressively converting quotation information into structured data.
+
+When there is ambiguity in an Excel sheet or revision comparison:
+
+**Do not silently guess.**
+
+Provide:
+
+```text
+Confidence
+Suggested Mapping
+Reason
+User Confirmation
+```
+
+Start by implementing the foundation and proceed phase by phase.
+
+After completing each phase:
+
+1. Run automated tests.
+2. Fix errors.
+3. Verify the feature manually.
+4. Update documentation.
+5. Commit logically structured changes.
+
+Do not proceed by creating unnecessary features outside the defined MVP.
+
+The most important success criterion is:
+
+> A construction business owner must be able to upload an Excel quotation, convert it into structured quotation data, later upload an updated quotation, and clearly understand exactly what was added, removed, modified, or unchanged between revisions.
