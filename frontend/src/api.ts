@@ -1,5 +1,22 @@
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 
+function describeError(item: unknown): string | undefined {
+  if (typeof item === 'string') return item
+  if (item && typeof item === 'object' && 'msg' in item && typeof (item as { msg: unknown }).msg === 'string') {
+    return (item as { msg: string }).msg.replace(/^Value error, /, '')
+  }
+  return undefined
+}
+
+async function apiError(response: Response, fallback: string): Promise<Error> {
+  const detail = await response.json().catch(() => null)
+  const rawDetail = detail?.detail
+  const message = Array.isArray(rawDetail)
+    ? rawDetail.map(describeError).filter(Boolean).join('; ')
+    : typeof rawDetail === 'string' ? rawDetail : undefined
+  return new Error(message || fallback)
+}
+
 export type DashboardSummary = {
   total_projects: number
   active_projects: number
@@ -86,13 +103,40 @@ export type ProjectCreate = {
   name: string
   client_id: string
   project_type: string
+  status?: string
+  start_date?: string
+  expected_completion_date?: string
   description?: string
+  site_address?: string
+  city?: string
+  state?: string
+  pin_code?: string
+  site_contact_name?: string
+  site_contact_phone?: string
+  scope_of_work?: string[]
+  estimated_cost?: number
+  quoted_amount?: number
+  approved_contract_value?: number
+  advance_received?: number
+  tax_rate?: number
+  payment_terms?: string
 }
 
 export type Project = ProjectCreate & {
   id: string
   project_code: string
   status: string
+  client: {
+    id: string
+    client_code: string
+    name: string
+    company_name?: string
+    primary_contact_name?: string
+    phone?: string
+    email?: string
+    address?: string
+    is_archived: boolean
+  }
 }
 
 export async function getDashboardSummary(): Promise<DashboardSummary> {
@@ -132,15 +176,14 @@ export async function createClient(payload: ClientCreate): Promise<Client> {
     body: JSON.stringify(payload),
   })
   if (!response.ok) {
-    const detail = await response.json().catch(() => null)
-    throw new Error(detail?.detail ?? 'Unable to create client')
+    throw await apiError(response, 'Unable to create client')
   }
   return response.json()
 }
 
 export async function updateClient(clientId: string, payload: ClientCreate): Promise<Client> {
   const response = await fetch(`${API_URL}/api/clients/${clientId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-  if (!response.ok) throw new Error('Unable to update client')
+  if (!response.ok) throw await apiError(response, 'Unable to update client')
   return response.json()
 }
 
@@ -151,14 +194,149 @@ export async function createProject(payload: ProjectCreate) {
     body: JSON.stringify(payload),
   })
   if (!response.ok) {
-    const detail = await response.json().catch(() => null)
-    throw new Error(detail?.detail ?? 'Unable to create project')
+    throw await apiError(response, 'Unable to create project')
   }
   return response.json()
 }
 
-export async function getProjects(): Promise<Project[]> {
-  const response = await fetch(`${API_URL}/api/projects`)
+export async function updateProject(projectId: string, payload: ProjectCreate): Promise<Project> {
+  const response = await fetch(`${API_URL}/api/projects/${projectId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw await apiError(response, 'Unable to update project')
+  }
+  return response.json()
+}
+
+export async function archiveProject(projectId: string): Promise<Project> {
+  const response = await fetch(`${API_URL}/api/projects/${projectId}/archive`, { method: 'POST' })
+  if (!response.ok) throw new Error('Unable to archive project')
+  return response.json()
+}
+
+export async function getProjects(includeArchived = false): Promise<Project[]> {
+  const response = await fetch(`${API_URL}/api/projects?include_archived=${includeArchived}`)
   if (!response.ok) throw new Error('Unable to load projects')
+  return response.json()
+}
+
+export type QuotationRevision = {
+  id: string
+  quotation_id: string
+  revision_number: number
+  label: string
+  source_filename?: string
+  reason?: string
+  notes?: string
+  status: string
+  subtotal: number
+  discount: number
+  tax: number
+  grand_total: number
+  created_at: string
+  approved_at?: string
+}
+
+export type Quotation = {
+  id: string
+  project_id: string
+  quotation_number: string
+  status: string
+  current_revision_number: number
+  created_at: string
+  updated_at: string
+  revisions: QuotationRevision[]
+}
+
+export type QuotationRevisionCreate = {
+  reason?: string
+  notes?: string
+  subtotal: number
+  discount: number
+  tax: number
+  grand_total: number
+}
+
+export async function getProjectQuotation(projectId: string): Promise<Quotation | null> {
+  const response = await fetch(`${API_URL}/api/projects/${projectId}/quotation`)
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error('Unable to load quotation')
+  const body = await response.json()
+  return body ?? null
+}
+
+export async function createProjectQuotation(projectId: string): Promise<Quotation> {
+  const response = await fetch(`${API_URL}/api/projects/${projectId}/quotation`, { method: 'POST' })
+  if (!response.ok) throw await apiError(response, 'Unable to create quotation')
+  return response.json()
+}
+
+export async function createQuotationRevision(quotationId: string, payload: QuotationRevisionCreate): Promise<QuotationRevision> {
+  const response = await fetch(`${API_URL}/api/quotations/${quotationId}/revisions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) throw await apiError(response, 'Unable to create revision')
+  return response.json()
+}
+
+export async function finalizeQuotationRevision(revisionId: string): Promise<QuotationRevision> {
+  const response = await fetch(`${API_URL}/api/quotations/revisions/${revisionId}/finalize`, { method: 'POST' })
+  if (!response.ok) throw await apiError(response, 'Unable to finalize revision')
+  return response.json()
+}
+
+export type QuotationSheetInfo = {
+  name: string
+  classification: string
+  item_count: number
+  parsed: boolean
+}
+
+export type QuotationItemPreview = {
+  section_name?: string
+  sl_no?: string
+  description: string
+  quantity?: number
+  unit?: string
+  rate?: number
+  amount?: number
+  source_sheet: string
+  source_row: number
+}
+
+export type QuotationImport = {
+  id: string
+  quotation_id: string
+  original_filename: string
+  status: string
+  detected_sheets: QuotationSheetInfo[]
+  warnings: string[]
+  parsed_items: QuotationItemPreview[]
+  subtotal: number
+  created_at: string
+}
+
+export async function uploadQuotationImport(quotationId: string, file: File): Promise<QuotationImport> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await fetch(`${API_URL}/api/quotations/${quotationId}/imports`, { method: 'POST', body: formData })
+  if (!response.ok) throw await apiError(response, 'Unable to upload quotation file')
+  return response.json()
+}
+
+export async function confirmQuotationImport(importId: string): Promise<QuotationRevision> {
+  const response = await fetch(`${API_URL}/api/quotations/imports/${importId}/confirm`, { method: 'POST' })
+  if (!response.ok) throw await apiError(response, 'Unable to confirm import')
+  return response.json()
+}
+
+export async function cancelQuotationImport(importId: string): Promise<QuotationImport> {
+  const response = await fetch(`${API_URL}/api/quotations/imports/${importId}/cancel`, { method: 'POST' })
+  if (!response.ok) throw await apiError(response, 'Unable to cancel import')
   return response.json()
 }
