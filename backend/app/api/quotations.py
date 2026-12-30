@@ -1,13 +1,16 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.db.session import get_db
 from app.models.project import Project
 from app.models.quotation import Quotation, QuotationRevision
 from app.models.quotation_item import QuotationImport
-from app.schemas.quotation import QuotationRead, QuotationRevisionCreate, QuotationRevisionRead
+from app.schemas.quotation import QuotationListRead, QuotationRead, QuotationRevisionCreate, QuotationRevisionRead
 from app.schemas.quotation_import import QuotationImportRead
 from app.services.quotation_service import (
+    QuotationLockedError,
+    archive_quotation,
     cancel_import,
     confirm_import,
     create_import,
@@ -26,6 +29,19 @@ def _get_project_or_404(db: Session, project_id: str) -> Project:
     return project
 
 
+@router.get("/quotations", response_model=list[QuotationListRead])
+def list_quotations(db: Session = Depends(get_db)) -> list[Quotation]:
+    query = (
+        select(Quotation)
+        .options(
+            joinedload(Quotation.project).joinedload(Project.client),
+            selectinload(Quotation.revisions).selectinload(QuotationRevision.items),
+        )
+        .order_by(Quotation.updated_at.desc())
+    )
+    return list(db.scalars(query).unique().all())
+
+
 @router.get("/projects/{project_id}/quotation", response_model=QuotationRead | None)
 def get_project_quotation(project_id: str, db: Session = Depends(get_db)) -> Quotation | None:
     _get_project_or_404(db, project_id)
@@ -35,7 +51,21 @@ def get_project_quotation(project_id: str, db: Session = Depends(get_db)) -> Quo
 @router.post("/projects/{project_id}/quotation", response_model=QuotationRead, status_code=status.HTTP_201_CREATED)
 def create_project_quotation(project_id: str, db: Session = Depends(get_db)) -> Quotation:
     _get_project_or_404(db, project_id)
-    return get_or_create_quotation(db, project_id)
+    try:
+        return get_or_create_quotation(db, project_id)
+    except QuotationLockedError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post("/quotations/{quotation_id}/archive", response_model=QuotationRead)
+def archive_quotation_record(quotation_id: str, db: Session = Depends(get_db)) -> Quotation:
+    quotation = db.get(Quotation, quotation_id)
+    if quotation is None:
+        raise HTTPException(status_code=404, detail="Quotation not found")
+    try:
+        return archive_quotation(db, quotation)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/quotations/{quotation_id}/revisions", response_model=QuotationRevisionRead, status_code=status.HTTP_201_CREATED)
@@ -43,7 +73,10 @@ def create_quotation_revision(quotation_id: str, payload: QuotationRevisionCreat
     quotation = db.get(Quotation, quotation_id)
     if quotation is None:
         raise HTTPException(status_code=404, detail="Quotation not found")
-    return create_revision(db, quotation, payload)
+    try:
+        return create_revision(db, quotation, payload)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/quotations/revisions/{revision_id}/finalize", response_model=QuotationRevisionRead)
@@ -65,6 +98,8 @@ async def upload_quotation_import(quotation_id: str, file: UploadFile = File(...
     content = await file.read()
     try:
         return create_import(db, quotation, file.filename or "upload.xlsx", content)
+    except QuotationLockedError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

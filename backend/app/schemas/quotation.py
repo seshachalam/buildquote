@@ -2,6 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.project import ProjectClientRead
 from app.schemas.quotation_import import QuotationItemRead
 
 
@@ -43,3 +44,15 @@ class QuotationRead(BaseModel):
     updated_at: datetime
     revisions: list[QuotationRevisionRead] = []
     model_config = ConfigDict(from_attributes=True)
+
+
+class QuotationProjectRead(BaseModel):
+    id: str
+    project_code: str
+    name: str
+    client: ProjectClientRead
+    model_config = ConfigDict(from_attributes=True)
+
+
+class QuotationListRead(QuotationRead):
+    project: QuotationProjectRead

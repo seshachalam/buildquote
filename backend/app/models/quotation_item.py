@@ -39,6 +39,7 @@ class QuotationImport(Base):
     status: Mapped[str] = mapped_column(String(30), default="PENDING_REVIEW", index=True)
     detected_sheets: Mapped[list] = mapped_column(JSON)
     warnings: Mapped[list] = mapped_column(JSON)
+    workbook_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
     parsed_items: Mapped[list] = mapped_column(JSON)
     subtotal: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

@@ -7,9 +7,19 @@ import './styles.css'
 
 const queryClient = new QueryClient()
 const theme = createTheme({
-  palette: { primary: { main: '#1b5e55' }, secondary: { main: '#d97732' }, background: { default: '#f4f1ea' } },
-  typography: { fontFamily: 'Georgia, serif', h1: { fontWeight: 700 }, h2: { fontWeight: 700 } },
-  shape: { borderRadius: 6 },
+  palette: {
+    primary: { main: '#173b68', dark: '#102d50', light: '#e8f2fb' },
+    secondary: { main: '#1384b8', dark: '#0d6794', light: '#e5f5fc' },
+    background: { default: '#f3f6fa', paper: '#ffffff' },
+    text: { primary: '#1b2d42', secondary: '#617286' },
+  },
+  typography: {
+    fontFamily: '"Segoe UI", Arial, sans-serif',
+    h1: { fontWeight: 700 },
+    h2: { fontWeight: 700 },
+    button: { textTransform: 'none', fontWeight: 600 },
+  },
+  shape: { borderRadius: 10 },
 })
 
 createRoot(document.getElementById('root')!).render(

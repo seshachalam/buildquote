@@ -6,7 +6,7 @@ from app.db.session import get_db
 from app.models.client import Client
 from app.models.project import Project
 from app.schemas.project import ProjectCreate, ProjectRead
-from app.services.project_service import create_project
+from app.services.project_service import archive_project, close_project, create_project
 
 router = APIRouter()
 
@@ -24,8 +24,15 @@ def update(project_id: str, payload: ProjectCreate, db: Session = Depends(get_db
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    if db.get(Client, payload.client_id) is None:
+    client = db.get(Client, payload.client_id)
+    if client is None:
         raise HTTPException(status_code=422, detail="Client does not exist")
+    if client.is_archived:
+        raise HTTPException(status_code=422, detail="Projects cannot be linked to an archived client")
+    if project.status == "ARCHIVED":
+        raise HTTPException(status_code=409, detail="Archived projects cannot be edited")
+    if payload.status == "ARCHIVED":
+        raise HTTPException(status_code=409, detail="Use the archive action after completing or rejecting the project")
     for field, value in payload.model_dump().items():
         setattr(project, field, value)
     db.commit()
@@ -33,15 +40,26 @@ def update(project_id: str, payload: ProjectCreate, db: Session = Depends(get_db
     return project
 
 
+@router.post("/{project_id}/close", response_model=ProjectRead)
+def close(project_id: str, db: Session = Depends(get_db)) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        return close_project(db, project)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 @router.post("/{project_id}/archive", response_model=ProjectRead)
 def archive(project_id: str, db: Session = Depends(get_db)) -> Project:
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    project.status = "ARCHIVED"
-    db.commit()
-    db.refresh(project)
-    return project
+    try:
+        return archive_project(db, project)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.get("", response_model=list[ProjectRead])

@@ -29,6 +29,7 @@ class QuotationImportRead(BaseModel):
     status: str
     detected_sheets: list[QuotationSheetInfo]
     warnings: list[str]
+    workbook_metadata: dict[str, str]
     parsed_items: list[QuotationItemPreview]
     subtotal: float
     created_at: datetime

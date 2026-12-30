@@ -1,8 +1,8 @@
 """Excel import for priced abstract/quotation sheets (MVP scope).
 
 Only sheets with a detectable "Sl.No | Description | Quantity | Unit | Rate | Amount"
-style header are parsed into items. Quantity-survey, steel BBS and rate build-up sheets
-are detected and listed but not parsed yet; they surface as warnings for manual review.
+style header are parsed into items. Quantity takeoffs and steel BBS schedules are kept
+as source-only sheets; unrecognized sheets are surfaced as warnings.
 """
 
 from dataclasses import dataclass, field
@@ -26,17 +26,52 @@ class ParsedWorkbook:
     sheets: list[SheetInfo] = field(default_factory=list)
     items: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    workbook_metadata: dict[str, str] = field(default_factory=dict)
     subtotal: float = 0
     item_count: int = 0
     section_count: int = 0
 
 
+def _extract_workbook_metadata(workbook) -> dict[str, str]:
+    metadata: dict[str, str] = {}
+    labels = {
+        "name of work": "work_name",
+        "name of client": "client_name",
+        "name of contractor": "contractor_name",
+        "date": "quotation_date",
+    }
+
+    for worksheet in workbook.worksheets:
+        for row in worksheet.iter_rows():
+            cells = [cell.value for cell in row]
+            for index, value in enumerate(cells):
+                if not isinstance(value, str):
+                    continue
+                text = value.strip()
+                if not text:
+                    continue
+                for label, key in labels.items():
+                    if key in metadata or not text.lower().startswith(label):
+                        continue
+                    remainder = text[len(label):].lstrip(" :\t")
+                    if remainder:
+                        metadata[key] = remainder
+                    else:
+                        for candidate in cells[index + 1:]:
+                            if candidate is not None and str(candidate).strip():
+                                metadata[key] = str(candidate).strip()
+                                break
+    return metadata
+
+
 def classify_sheet_name(name: str) -> str:
-    lowered = name.lower()
+    lowered = name.strip().lower()
     if "plumb" in lowered:
         return "PLUMBING"
     if "steel" in lowered or "bbs" in lowered:
         return "STEEL"
+    if lowered == "details" or "quantity survey" in lowered or "takeoff" in lowered:
+        return "QUANTITY_TAKEOFF"
     if "electric" in lowered:
         return "ELECTRICAL"
     if "civil" in lowered:
@@ -107,7 +142,11 @@ def _extract_items(worksheet, header_row: int, col_map: dict[str, int], sheet_na
             current_section = description or sl_no.strip()
             continue
 
-        if description is None and amount is None and quantity is None:
+        if not description:
+            continue
+
+        normalized_description = str(description).strip().lower()
+        if "total amount" in normalized_description or normalized_description.startswith("amount ("):
             continue
 
         items.append({
@@ -126,18 +165,21 @@ def _extract_items(worksheet, header_row: int, col_map: dict[str, int], sheet_na
 
 def parse_workbook(path: str) -> ParsedWorkbook:
     workbook = openpyxl.load_workbook(path, data_only=True)
-    result = ParsedWorkbook()
+    result = ParsedWorkbook(workbook_metadata=_extract_workbook_metadata(workbook))
 
     for name in workbook.sheetnames:
         worksheet = workbook[name]
+        classification = classify_sheet_name(name)
         header_row, col_map = _detect_header(worksheet)
         if header_row is None:
-            result.sheets.append(SheetInfo(name=name, classification="UNKNOWN", item_count=0, parsed=False))
-            result.warnings.append(f"Sheet '{name}': no recognizable quotation header found; not imported in this version.")
+            result.sheets.append(SheetInfo(name=name, classification=classification, item_count=0, parsed=False))
+            if classification not in {"QUANTITY_TAKEOFF", "STEEL"}:
+                result.warnings.append(f"Sheet '{name}': no recognizable quotation header found; not imported in this version.")
             continue
 
         items = _extract_items(worksheet, header_row, col_map, name)
-        classification = classify_sheet_name(name)
+        if classification == "QUANTITY_TAKEOFF":
+            classification = "MAIN_QUOTATION"
         result.sheets.append(SheetInfo(name=name, classification=classification, item_count=len(items), parsed=True))
         if not items:
             result.warnings.append(f"Sheet '{name}': header row found but no item rows detected.")

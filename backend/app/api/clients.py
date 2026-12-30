@@ -10,6 +10,7 @@ from app.models.client_contact import ClientContact
 from app.models.project import Project
 from app.schemas.client import ClientContactCreate, ClientContactRead, ClientCreate, ClientRead
 from app.schemas.project import ProjectRead
+from app.services.project_service import CLOSED_PROJECT_STATUSES
 
 router = APIRouter()
 
@@ -99,6 +100,22 @@ def archive_client(client_id: str, db: Session = Depends(get_db)) -> Client:
     client = db.get(Client, client_id)
     if client is None:
         raise HTTPException(status_code=404, detail="Client not found")
+    if client.is_archived:
+        return client
+    open_project_count = db.scalar(
+        select(func.count(Project.id)).where(
+            Project.client_id == client.id,
+            Project.status.notin_(CLOSED_PROJECT_STATUSES),
+        )
+    ) or 0
+    if open_project_count:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Client has {open_project_count} open project(s). "
+                "Complete, reject, or archive every project before archiving this client."
+            ),
+        )
     client.is_archived = True
     db.commit()
     db.refresh(client)

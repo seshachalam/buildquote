@@ -7,10 +7,11 @@ Construction estimate, quotation and revision management foundation. The reposit
 - PostgreSQL-ready SQLAlchemy persistence with local SQLite fallback for development
 - Client and project CRUD APIs with validation and generated `PRJ-YYYY-NNNN` codes
 - Dashboard summary API and responsive frontend shell
+- Configured admin sign-in with expiring JWT sessions protecting business APIs
 - Docker Compose services for frontend, backend, PostgreSQL, Redis and MinIO
 - Alembic handoff structure and backend API tests
 
-Quotation revisions, Excel ingestion, deterministic item matching, audit history and export are the next domain slices. The schema direction preserves immutable revision records and stores structured item snapshots rather than treating Excel as the database.
+Quotation revisions and Excel ingestion preserve immutable finalized revisions and structured item snapshots rather than treating Excel as the database. Audit history and export remain future domain slices.
 
 ## Run with Docker
 
@@ -29,6 +30,7 @@ cd backend
 python -m venv .venv
 .venv\\Scripts\\activate
 pip install -r requirements-dev.txt
+python -m app.db.migrate
 uvicorn app.main:app --reload
 pytest
 ```
@@ -41,7 +43,7 @@ npm install
 npm run dev
 ```
 
-Copy `.env.example` to `.env` and provide non-development secrets before sharing the environment.
+Copy `backend/.env.example` to `backend/.env` for local development. The local demo credentials are `admin` / `admin`; change them before exposing the app to other users. Business APIs require a signed-in session.
 
 ## Deploy a demo to Render
 
@@ -52,9 +54,9 @@ This setup is for a disposable demo, not production:
 - The free backend may sleep after inactivity, so its first request can take about a minute.
 - The free PostgreSQL database expires after 30 days.
 - Uploaded Excel originals are stored on the backend's ephemeral filesystem and can disappear when it restarts or redeploys; structured import data is stored in PostgreSQL.
-- The API does not require authentication. Use synthetic demo data only.
+- Render generates a unique admin password and JWT secret through the Blueprint; retrieve the admin password from the `buildquote-api` service environment before signing in.
 
-For durable uploads or real business data, use paid persistent storage or implement object storage, and add authentication before sharing the deployment.
+For durable uploads or real business data, use paid persistent storage or implement object storage. The current login is a single configured admin account, not a multi-user identity system.
 
 ## Architecture
 
