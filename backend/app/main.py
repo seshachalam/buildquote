@@ -9,9 +9,13 @@ from app.models import Client, Project, Quotation, QuotationRevision, QuotationI
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title=settings.app_name, version="0.1.0", docs_url="/swagger")
+allowed_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+if settings.frontend_origin:
+    allowed_origins.append(settings.frontend_origin.rstrip("/"))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -29,6 +29,31 @@ Client
   -> Future Project Execution
 ```
 
+### Coordinator-provided operational workflow
+
+The project coordinator's flowchart adds the following end-to-end business workflow:
+
+```text
+New Client
+  -> Enquiry (Email | Phone | Referral | In-person)
+  -> Site Visit and capture of requirements / measurements
+  -> Quotation Preparation
+  -> Internal Check (UF office / Management / MD)
+       -> Changes required: create a revised quotation
+  -> Submit Quotation to Client
+  -> Quotation Discussion
+       -> Corrections required: create the next revision, resubmit, and discuss again
+       -> No corrections: proceed to PO / Work Order, where applicable
+```
+
+The workflow must also allow the exceptions shown in the flowchart:
+
+- In some cases, work starts without a quotation.
+- In some cases, work is confirmed orally.
+- The handwritten note says the Ramakrishna Group "& all" may provide a PO only after bill completion. Confirm whether this applies only to the Ramakrishna Group or to all clients, and what "bill completion" means, before treating it as a fixed rule.
+
+The flowchart does not establish the order or applicability of the internal reviewers, or define what constitutes a completed bill. Those details require confirmation. This is a business-process requirement beyond the initial Project + Excel Quotation + Revision MVP; the current implementation should not be considered to cover this full workflow.
+
 Supported construction work may include residential, renovation, alteration, commercial, institutional, college, hostel, classroom, office, plumbing, civil, RCC, steel, flooring, electrical, interior, and repair work.
 
 Current quotations are maintained in Excel workbooks containing sheets such as main quotation, civil, RCC, steel, bar bending schedule, plumbing, rate calculations, chambers, materials, labour, and supporting calculations. Excel is an input/output format, never the primary application database.

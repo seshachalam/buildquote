@@ -2,15 +2,31 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.db.session import normalize_database_url
 from app.main import app
 
 client = TestClient(app)
+
+
+def test_postgres_database_urls_use_psycopg_driver() -> None:
+    assert normalize_database_url("postgres://user:pass@host/db") == "postgresql+psycopg://user:pass@host/db"
+    assert normalize_database_url("postgresql://user:pass@host/db") == "postgresql+psycopg://user:pass@host/db"
+    assert normalize_database_url("sqlite:///./buildquote.db") == "sqlite:///./buildquote.db"
 
 
 def test_health() -> None:
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_dashboard_allows_loopback_frontend_origin() -> None:
+    response = client.get(
+        "/api/dashboard/summary",
+        headers={"Origin": "http://127.0.0.1:5173"},
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
 
 
 def test_client_and_project_creation() -> None:

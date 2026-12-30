@@ -43,6 +43,19 @@ npm run dev
 
 Copy `.env.example` to `.env` and provide non-development secrets before sharing the environment.
 
+## Deploy a demo to Render
+
+The root `render.yaml` defines a free-tier Render Blueprint with a static frontend, FastAPI backend, and managed PostgreSQL database. Push the repository branch to GitHub, then create a Blueprint in Render and connect that repository. Render will provision the services and show the generated frontend URL; the API documentation is available at `<backend-url>/swagger`.
+
+This setup is for a disposable demo, not production:
+
+- The free backend may sleep after inactivity, so its first request can take about a minute.
+- The free PostgreSQL database expires after 30 days.
+- Uploaded Excel originals are stored on the backend's ephemeral filesystem and can disappear when it restarts or redeploys; structured import data is stored in PostgreSQL.
+- The API does not require authentication. Use synthetic demo data only.
+
+For durable uploads or real business data, use paid persistent storage or implement object storage, and add authentication before sharing the deployment.
+
 ## Architecture
 
 See `docs/architecture.md`, `docs/database.md`, `docs/excel-import.md`, `docs/revision-matching.md` and `docs/api.md`.

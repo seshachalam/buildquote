@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./buildquote.db"
     jwt_secret: str = "change-me-in-development"
     storage_type: str = "local"
+    frontend_origin: str | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
