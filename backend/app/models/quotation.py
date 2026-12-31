@@ -22,6 +22,11 @@ class Quotation(Base):
     revisions = relationship(
         "QuotationRevision", back_populates="quotation", cascade="all, delete-orphan", order_by="QuotationRevision.revision_number.desc()"
     )
+    comparisons = relationship(
+        "QuotationRevisionComparison",
+        cascade="all, delete-orphan",
+        foreign_keys="QuotationRevisionComparison.quotation_id",
+    )
 
 
 class QuotationRevision(Base):
@@ -43,4 +48,16 @@ class QuotationRevision(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     quotation = relationship("Quotation", back_populates="revisions")
-    items = relationship("QuotationItem", back_populates="revision", cascade="all, delete-orphan")
+    items = relationship(
+        "QuotationItem",
+        back_populates="revision",
+        cascade="all, delete-orphan",
+        order_by="QuotationItem.item_order, QuotationItem.source_row",
+    )
+    comparison = relationship(
+        "QuotationRevisionComparison",
+        back_populates="revision",
+        uselist=False,
+        cascade="all, delete-orphan",
+        foreign_keys="QuotationRevisionComparison.revision_id",
+    )

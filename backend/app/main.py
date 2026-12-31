@@ -6,6 +6,7 @@ from app.core.config import settings
 from app.core.security import require_authenticated_user
 from app.db.session import Base, engine
 from app.models import Client, Project, Quotation, QuotationRevision, QuotationImport, QuotationItem
+from app.models.quotation_comparison import QuotationRevisionChange, QuotationRevisionComparison
 
 Base.metadata.create_all(bind=engine)
 

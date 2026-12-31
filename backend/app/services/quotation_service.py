@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -6,7 +7,8 @@ from sqlalchemy.orm import Session
 from app.models.quotation import Quotation, QuotationRevision
 from app.models.quotation_item import QuotationImport, QuotationItem
 from app.models.project import Project
-from app.schemas.quotation import QuotationRevisionCreate
+from app.schemas.quotation import QuotationRevisionCreate, QuotationRevisionFromLatest
+from app.schemas.quotation_import import QuotationItemNumericOverride, QuotationRevisionItemsUpdate
 from app.services.excel_import_service import parse_workbook
 from app.services.storage_service import save_upload
 
@@ -81,14 +83,119 @@ def _create_revision_record(
     quotation.current_revision_number = next_number
     quotation.status = "PROCESSING"
     db.add(revision)
+    db.flush()
+    return revision
+
+
+def _latest_revision(db: Session, quotation: Quotation) -> QuotationRevision | None:
+    return db.scalar(
+        select(QuotationRevision)
+        .where(QuotationRevision.quotation_id == quotation.id)
+        .order_by(QuotationRevision.revision_number.desc())
+        .limit(1)
+    )
+
+
+def _ensure_revision_slot_available(db: Session, quotation: Quotation) -> None:
+    latest = _latest_revision(db, quotation)
+    if latest is not None and latest.status != "FINALIZED":
+        raise QuotationLockedError("Finalize the current draft revision before creating another revision")
+
+
+def create_revision(db: Session, quotation: Quotation, payload: QuotationRevisionCreate) -> QuotationRevision:
+    _ensure_quotation_mutable(db, quotation)
+    _ensure_revision_slot_available(db, quotation)
+    revision = _create_revision_record(db, quotation, **payload.model_dump())
     db.commit()
     db.refresh(revision)
     return revision
 
 
-def create_revision(db: Session, quotation: Quotation, payload: QuotationRevisionCreate) -> QuotationRevision:
+def create_revision_from_latest(
+    db: Session,
+    quotation: Quotation,
+    payload: QuotationRevisionFromLatest,
+) -> QuotationRevision:
     _ensure_quotation_mutable(db, quotation)
-    return _create_revision_record(db, quotation, **payload.model_dump())
+    latest = _latest_revision(db, quotation)
+    if latest is None:
+        raise ValueError("Upload a detailed quotation before creating a revision")
+    if latest.status != "FINALIZED":
+        raise QuotationLockedError("Finalize the current draft revision before creating another revision")
+
+    revision = QuotationRevision(
+        quotation_id=quotation.id,
+        revision_number=quotation.current_revision_number + 1,
+        label=f"Rev {quotation.current_revision_number + 1:02d}",
+        status="DRAFT",
+        source_filename=latest.source_filename,
+        reason=payload.reason,
+        notes=payload.notes,
+        subtotal=latest.subtotal,
+        discount=latest.discount,
+        tax=latest.tax,
+        grand_total=latest.grand_total,
+    )
+    quotation.current_revision_number = revision.revision_number
+    quotation.status = "PROCESSING"
+    db.add(revision)
+    db.flush()
+
+    for item in latest.items:
+        db.add(
+            QuotationItem(
+                revision_id=revision.id,
+                item_order=item.item_order,
+                section_name=item.section_name,
+                sl_no=item.sl_no,
+                description=item.description,
+                quantity=item.quantity,
+                unit=item.unit,
+                rate=item.rate,
+                amount=item.amount,
+                source_sheet=item.source_sheet,
+                source_row=item.source_row,
+            )
+        )
+    db.commit()
+    db.refresh(revision)
+    return revision
+
+
+def update_revision_items(
+    db: Session,
+    revision: QuotationRevision,
+    payload: QuotationRevisionItemsUpdate,
+) -> QuotationRevision:
+    _ensure_quotation_mutable(db, revision.quotation)
+    if revision.status == "FINALIZED":
+        raise QuotationLockedError("Finalized revisions are immutable; create a new revision to make changes")
+
+    updates = {item.id: item for item in payload.items}
+    revision_item_ids = {item.id for item in revision.items}
+    if len(updates) != len(payload.items) or set(updates) != revision_item_ids:
+        raise ValueError("Update must include each revision item exactly once")
+
+    for item in revision.items:
+        values = updates[item.id]
+        item.quantity = values.quantity
+        item.rate = values.rate
+        item.amount = values.amount
+
+    previous_subtotal = Decimal(str(revision.subtotal or 0))
+    new_subtotal = sum(
+        (Decimal(str(item.amount)) for item in revision.items if item.amount is not None),
+        Decimal("0.00"),
+    )
+    revision.subtotal = new_subtotal
+    revision.grand_total = Decimal(str(revision.grand_total or 0)) + new_subtotal - previous_subtotal
+    revision.quotation.updated_at = datetime.utcnow()
+
+    if revision.comparison is not None:
+        db.delete(revision.comparison)
+    db.commit()
+    db.refresh(revision)
+    return revision
 
 
 def finalize_revision(db: Session, revision: QuotationRevision) -> QuotationRevision:
@@ -105,6 +212,7 @@ def finalize_revision(db: Session, revision: QuotationRevision) -> QuotationRevi
 
 def create_import(db: Session, quotation: Quotation, original_filename: str, content: bytes) -> QuotationImport:
     _ensure_quotation_mutable(db, quotation)
+    _ensure_revision_slot_available(db, quotation)
     if not original_filename.lower().endswith(".xlsx"):
         raise ValueError("Only .xlsx files are supported in this version")
 
@@ -150,22 +258,42 @@ def create_import(db: Session, quotation: Quotation, original_filename: str, con
     return import_record
 
 
-def confirm_import(db: Session, quotation: Quotation, import_record: QuotationImport) -> QuotationRevision:
+def confirm_import(
+    db: Session,
+    quotation: Quotation,
+    import_record: QuotationImport,
+    item_values: list[QuotationItemNumericOverride] | None = None,
+) -> QuotationRevision:
     _ensure_quotation_mutable(db, quotation)
+    _ensure_revision_slot_available(db, quotation)
     if import_record.status != "PENDING_REVIEW":
         raise ValueError("Import has already been confirmed or cancelled")
     if not import_record.parsed_items:
         raise ValueError("Import has no parsed items to confirm")
 
+    parsed_items = [dict(item) for item in import_record.parsed_items]
+    overrides = item_values or []
+    if len({override.item_index for override in overrides}) != len(overrides):
+        raise ValueError("Each imported line item can only be updated once")
+    for override in overrides:
+        if override.item_index >= len(parsed_items):
+            raise ValueError("Imported line item update is out of range")
+        values = override.model_dump(exclude={"item_index"}, exclude_unset=True)
+        parsed_items[override.item_index].update(values)
+
+    subtotal = sum(
+        (Decimal(str(item["amount"])) for item in parsed_items if item.get("amount") is not None),
+        Decimal("0.00"),
+    )
     revision = _create_revision_record(
         db,
         quotation,
         source_filename=import_record.original_filename,
-        subtotal=import_record.subtotal,
-        grand_total=import_record.subtotal,
+        subtotal=subtotal,
+        grand_total=subtotal,
     )
-    for item in import_record.parsed_items:
-        db.add(QuotationItem(revision_id=revision.id, **item))
+    for item_order, item in enumerate(parsed_items):
+        db.add(QuotationItem(revision_id=revision.id, item_order=item_order, **item))
     import_record.status = "CONFIRMED"
     db.commit()
     db.refresh(revision)

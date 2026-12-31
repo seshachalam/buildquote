@@ -15,6 +15,11 @@ class QuotationRevisionCreate(BaseModel):
     grand_total: float = Field(default=0, ge=0)
 
 
+class QuotationRevisionFromLatest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class QuotationRevisionRead(BaseModel):
     id: str
     quotation_id: str
@@ -30,7 +35,7 @@ class QuotationRevisionRead(BaseModel):
     grand_total: float
     created_at: datetime
     approved_at: datetime | None = None
-    items: list[QuotationItemRead] = []
+    items: list[QuotationItemRead] = Field(default_factory=list)
     model_config = ConfigDict(from_attributes=True)
 
 

@@ -1,15 +1,23 @@
-import { archiveClient, archiveProject, archiveQuotation, cancelQuotationImport, closeProject, confirmQuotationImport, createClient, createClientContact, createProject, createProjectQuotation, createQuotationRevision, finalizeQuotationRevision, getAccessToken, getClientContacts, getClientProjects, getClients, getCurrentUser, getDashboardSummary, getProjectQuotation, getProjects, getQuotations, login, setAccessToken, updateClient, updateProject, uploadQuotationImport, type Client, type Project, type QuotationImport, type QuotationListItem } from './api'
+import { archiveClient, archiveProject, archiveQuotation, cancelQuotationImport, closeProject, confirmQuotationImport, createClient, createClientContact, createProject, createProjectQuotation, createRevisionFromLatest, createRevisionComparison, finalizeQuotationRevision, getAccessToken, getClientContacts, getClientProjects, getClients, getCurrentUser, getDashboardSummary, getProjectQuotation, getProjects, getQuotations, login, manuallyMatchRevisionItems, resolveRevisionComparisonChange, setAccessToken, updateClient, updateProject, updateQuotationRevisionItems, uploadQuotationImport, type Client, type Project, type Quotation, type QuotationImport, type QuotationListItem, type QuotationRevision, type QuotationRevisionItemValueUpdate, type QuotationRevisionComparison } from './api'
 import { dateOrderError, emailError, gstinError, mobileError, panError, pinCodeError, stateError } from './validation'
 import ClientsScreen from './features/clients/ClientsScreen'
 import ExecutiveDashboard from './features/dashboard/ExecutiveDashboard'
 import ProjectsScreen from './features/projects/ProjectsScreen'
 import { canArchiveProject, isProjectClosed } from './features/projects/projectStatus'
 import QuotationsScreen from './features/quotations/QuotationsScreen'
+import RevisionComparisonDialog from './features/quotations/RevisionComparisonDialog'
+import QuotationRevisionItemsDialog from './features/quotations/QuotationRevisionItemsDialog'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid2, InputLabel, MenuItem, Paper, Select, Snackbar, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid2, InputLabel, MenuItem, Paper, Select, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
 
 type ArchiveTarget = { kind: 'client'; id: string; label: string } | { kind: 'project'; id: string; label: string } | { kind: 'quotation'; id: string; label: string }
+
+function numberFromInput(value: string): number | null {
+  if (!value.trim()) return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
@@ -257,6 +265,17 @@ export default function App() {
     setProjectToClose(project)
   }
   const quotation = useQuery({ queryKey: ['quotation', selectedProject?.id], queryFn: () => getProjectQuotation(selectedProject!.id), enabled: isAuthenticated && Boolean(selectedProject) })
+  const canStartQuotationRevision = Boolean(
+    quotation.data?.revisions.length
+      && quotation.data.revisions.every((revision) => revision.status === 'FINALIZED')
+      && quotation.data.status !== 'ARCHIVED'
+      && selectedProject?.status !== 'ARCHIVED',
+  )
+  const canUploadQuotation = Boolean(
+    selectedProject?.status !== 'ARCHIVED'
+      && quotation.data?.status !== 'ARCHIVED'
+      && !quotation.data?.revisions.some((revision) => revision.status !== 'FINALIZED'),
+  )
   const createQuotationMutation = useMutation({
     mutationFn: (projectId: string) => createProjectQuotation(projectId),
     onSuccess: (createdQuotation) => {
@@ -271,26 +290,42 @@ export default function App() {
   const [revisionDialogOpen, setRevisionDialogOpen] = useState(false)
   const [revisionReason, setRevisionReason] = useState('')
   const [revisionNotes, setRevisionNotes] = useState('')
-  const [revisionSubtotal, setRevisionSubtotal] = useState('')
-  const [revisionDiscount, setRevisionDiscount] = useState('')
-  const [revisionTax, setRevisionTax] = useState('')
-  const [revisionGrandTotal, setRevisionGrandTotal] = useState('')
+  const [revisionItemsDialogOpen, setRevisionItemsDialogOpen] = useState(false)
+  const [viewedRevision, setViewedRevision] = useState<QuotationRevision | null>(null)
+  const [comparisonDialogOpen, setComparisonDialogOpen] = useState(false)
+  const [revisionComparison, setRevisionComparison] = useState<QuotationRevisionComparison | null>(null)
   const createRevisionMutation = useMutation({
-    mutationFn: () => createQuotationRevision(quotation.data!.id, {
+    mutationFn: () => createRevisionFromLatest(quotation.data!.id, {
       reason: revisionReason.trim() || undefined,
       notes: revisionNotes.trim() || undefined,
-      subtotal: Number(revisionSubtotal) || 0,
-      discount: Number(revisionDiscount) || 0,
-      tax: Number(revisionTax) || 0,
-      grand_total: Number(revisionGrandTotal) || 0,
     }),
     onSuccess: (revision) => {
       queryClient.invalidateQueries({ queryKey: ['quotation', selectedProject?.id] })
       queryClient.invalidateQueries({ queryKey: ['quotations'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
       setRevisionDialogOpen(false)
-      setRevisionReason(''); setRevisionNotes(''); setRevisionSubtotal(''); setRevisionDiscount(''); setRevisionTax(''); setRevisionGrandTotal('')
-      showSuccess(`${revision.label} created. Finalize it when ready.`)
+      setRevisionReason('')
+      setRevisionNotes('')
+      setViewedRevision(revision)
+      setRevisionItemsDialogOpen(true)
+      showSuccess(`${revision.label} copied from the previous revision. Edit it before finalizing.`)
+    },
+  })
+  const updateRevisionItemsMutation = useMutation({
+    mutationFn: ({ revisionId, items }: { revisionId: string; items: QuotationRevisionItemValueUpdate[] }) =>
+      updateQuotationRevisionItems(revisionId, items),
+    onSuccess: (updatedRevision) => {
+      setViewedRevision(updatedRevision)
+      queryClient.setQueryData<Quotation | undefined>(
+        ['quotation', selectedProject?.id],
+        (current) => current
+          ? { ...current, revisions: current.revisions.map((revision) => revision.id === updatedRevision.id ? updatedRevision : revision) }
+          : current,
+      )
+      queryClient.invalidateQueries({ queryKey: ['quotation', selectedProject?.id] })
+      queryClient.invalidateQueries({ queryKey: ['quotations'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
+      showSuccess(`${updatedRevision.label} draft values saved.`)
     },
   })
   const finalizeRevisionMutation = useMutation({
@@ -302,23 +337,50 @@ export default function App() {
       showSuccess(`${revision.label} finalized and locked.`)
     },
   })
+  const createComparisonMutation = useMutation({
+    mutationFn: (revisionId: string) => createRevisionComparison(revisionId),
+    onSuccess: (comparison) => setRevisionComparison(comparison),
+  })
+  const resolveComparisonMutation = useMutation({
+    mutationFn: ({ changeId, decision }: { changeId: string; decision: 'ACCEPT' | 'REJECT' }) =>
+      resolveRevisionComparisonChange(revisionComparison!.id, changeId, decision),
+    onSuccess: (comparison) => setRevisionComparison(comparison),
+  })
+  const manualMatchMutation = useMutation({
+    mutationFn: ({ oldItemId, newItemId }: { oldItemId: string; newItemId: string }) =>
+      manuallyMatchRevisionItems(revisionComparison!.id, oldItemId, newItemId),
+    onSuccess: (comparison) => setRevisionComparison(comparison),
+  })
   const [importPreview, setImportPreview] = useState<QuotationImport | null>(null)
+  const [importItemValues, setImportItemValues] = useState<{ item_index: number; quantity: string; rate: string; amount: string }[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const uploadImportMutation = useMutation({
-    mutationFn: (file: File) => uploadQuotationImport(quotation.data!.id, file),
+    mutationFn: ({ quotationId, file }: { quotationId: string; file: File }) => uploadQuotationImport(quotationId, file),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
       setImportPreview(data)
+      setImportItemValues(data.parsed_items.map((item, item_index) => ({
+        item_index,
+        quantity: item.quantity == null ? '' : String(item.quantity),
+        rate: item.rate == null ? '' : String(item.rate),
+        amount: item.amount == null ? '' : String(item.amount),
+      })))
       showSuccess('Workbook analyzed. Review the import before saving it as a revision.')
     },
   })
   const confirmImportMutation = useMutation({
-    mutationFn: () => confirmQuotationImport(importPreview!.id),
+    mutationFn: () => confirmQuotationImport(importPreview!.id, importItemValues.map((item) => ({
+      item_index: item.item_index,
+      quantity: numberFromInput(item.quantity),
+      rate: numberFromInput(item.rate),
+      amount: numberFromInput(item.amount),
+    }))),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['quotation', selectedProject?.id] })
       queryClient.invalidateQueries({ queryKey: ['quotations'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
       setImportPreview(null)
+      setImportItemValues([])
       showSuccess(`${result.label} imported as a new quotation revision.`)
     },
   })
@@ -327,13 +389,21 @@ export default function App() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
       setImportPreview(null)
+      setImportItemValues([])
       showSuccess('Import cancelled. No quotation revision was created.')
     },
   })
   const handleQuotationFileSelected = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (file) uploadImportMutation.mutate(file)
+    if (!file || !selectedProject) return
+    if (quotation.data) {
+      uploadImportMutation.mutate({ quotationId: quotation.data.id, file })
+    } else {
+      createQuotationMutation.mutate(selectedProject.id, {
+        onSuccess: (createdQuotation) => uploadImportMutation.mutate({ quotationId: createdQuotation.id, file }),
+      })
+    }
   }
 
   const openProjectDialog = (project?: Project) => {
@@ -448,6 +518,39 @@ export default function App() {
   const availableQuotationProjects = (projects.data ?? []).filter((project) =>
     project.status !== 'ARCHIVED' && !project.client.is_archived && !quotations.data?.some((item) => item.project.id === project.id),
   )
+  const openRevisionItems = (revision: QuotationRevision) => {
+    updateRevisionItemsMutation.reset()
+    setViewedRevision(revision)
+    setRevisionItemsDialogOpen(true)
+  }
+  const saveRevisionItems = (items: QuotationRevisionItemValueUpdate[]) => {
+    if (!viewedRevision) return
+    updateRevisionItemsMutation.mutate({ revisionId: viewedRevision.id, items })
+  }
+  const updateImportItemValue = (
+    itemIndex: number,
+    field: 'quantity' | 'rate' | 'amount',
+    rawValue: string,
+  ) => {
+    setImportItemValues((current) => current.map((item) => item.item_index === itemIndex
+      ? { ...item, [field]: rawValue }
+      : item))
+  }
+  const openRevisionComparison = (revisionId: string) => {
+    setRevisionComparison(null)
+    createComparisonMutation.reset()
+    resolveComparisonMutation.reset()
+    manualMatchMutation.reset()
+    setComparisonDialogOpen(true)
+    createComparisonMutation.mutate(revisionId)
+  }
+  const closeRevisionComparison = () => {
+    setComparisonDialogOpen(false)
+    setRevisionComparison(null)
+    createComparisonMutation.reset()
+    resolveComparisonMutation.reset()
+    manualMatchMutation.reset()
+  }
   const projectTypeOptions = [...new Set(['RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'INSTITUTIONAL', 'RENOVATION', 'OTHER', projectType])]
   const pageDescriptions: Record<string, string> = {
     Clients: 'Manage customer relationships, contacts and tax details.',
@@ -480,6 +583,16 @@ export default function App() {
       </DialogContent>
       <DialogActions><Button onClick={() => setArchiveTarget(null)}>Cancel</Button><Button color="error" variant="contained" onClick={confirmArchive} disabled={archiveMutation.isPending || projectArchiveMutation.isPending || quotationArchiveMutation.isPending}>{archiveMutation.isPending || projectArchiveMutation.isPending || quotationArchiveMutation.isPending ? 'Archiving...' : `Archive ${archiveTarget?.kind}`}</Button></DialogActions>
     </Dialog>
+    <RevisionComparisonDialog
+      open={comparisonDialogOpen}
+      comparison={revisionComparison}
+      isLoading={createComparisonMutation.isPending}
+      isSaving={resolveComparisonMutation.isPending || manualMatchMutation.isPending}
+      error={createComparisonMutation.error?.message || resolveComparisonMutation.error?.message || manualMatchMutation.error?.message}
+      onClose={closeRevisionComparison}
+      onResolve={(changeId, decision) => resolveComparisonMutation.mutate({ changeId, decision })}
+      onManualMatch={(oldItemId, newItemId) => manualMatchMutation.mutate({ oldItemId, newItemId })}
+    />
     <Dialog open={Boolean(projectToClose)} onClose={() => setProjectToClose(null)} maxWidth="xs" fullWidth>
       <DialogTitle>Close project?</DialogTitle>
       <DialogContent><Stack spacing={1.5} sx={{ pt: 1 }}>
@@ -519,9 +632,9 @@ export default function App() {
           </Stack>
           <Paper className="detail-card" variant="outlined"><Typography variant="h6">Client and schedule</Typography><Typography>{selectedProject?.client.name} · {selectedProject?.client.company_name || selectedProject?.client.client_code}</Typography>{selectedProject?.client.is_archived && <Chip label="Archived client" size="small" className="record-status status-archived" />}<Typography>Start: {selectedProject?.start_date || 'Not provided'} · Expected completion: {selectedProject?.expected_completion_date || 'Not provided'}</Typography></Paper>
           <Paper className="detail-card" variant="outlined"><Typography variant="h6">Location and scope</Typography><Typography>{selectedProject?.site_address || 'Address not provided'}</Typography><Typography>{[selectedProject?.city, selectedProject?.state, selectedProject?.pin_code].filter(Boolean).join(', ') || 'Location not provided'}</Typography><Typography>Site contact: {selectedProject?.site_contact_name || 'Not provided'}{selectedProject?.site_contact_phone ? ` · ${selectedProject.site_contact_phone}` : ''}</Typography><Typography>Scope: {selectedProject?.scope_of_work?.join(', ') || 'Not provided'}</Typography></Paper>
-          <Paper className="detail-card" variant="outlined"><Typography variant="h6">Description and commercial details</Typography><Typography>{selectedProject?.description || 'Description not provided'}</Typography><Grid2 container spacing={1}><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Estimated cost: {selectedProject?.estimated_cost == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.estimated_cost)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Quoted amount: {selectedProject?.quoted_amount == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.quoted_amount)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Approved value: {selectedProject?.approved_contract_value == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.approved_contract_value)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Advance received: {selectedProject?.advance_received == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.advance_received)}</Typography></Grid2></Grid2><Typography>Tax / GST: {selectedProject?.tax_rate ? `${selectedProject.tax_rate}%` : 'Not provided'} · Payment terms: {selectedProject?.payment_terms || 'Not provided'}</Typography></Paper>
+          <Paper className="detail-card" variant="outlined"><Typography variant="h6">Description and commercial details</Typography><Typography>{selectedProject?.description || 'Description not provided'}</Typography><Grid2 container spacing={1}><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Estimated cost: {selectedProject?.estimated_cost == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.estimated_cost)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Proposed quotation amount: {selectedProject?.quoted_amount == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.quoted_amount)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Approved value: {selectedProject?.approved_contract_value == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.approved_contract_value)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Advance received: {selectedProject?.advance_received == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.advance_received)}</Typography></Grid2></Grid2><Typography>Tax / GST: {selectedProject?.tax_rate ? `${selectedProject.tax_rate}%` : 'Not provided'} · Payment terms: {selectedProject?.payment_terms || 'Not provided'}</Typography></Paper>
           <Paper className="detail-card" variant="outlined">
-            <Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography variant="h6">Quotation history</Typography><Typography className="muted">Finalized revisions remain unchanged; create a new revision for updates.</Typography></Box><Stack direction="row" spacing={1}>{quotation.data && quotation.data.status !== 'ARCHIVED' && selectedProject?.status !== 'ARCHIVED' && <Button size="small" variant="outlined" onClick={() => setRevisionDialogOpen(true)}>New revision</Button>}{quotation.data && quotation.data.status !== 'ARCHIVED' && selectedProject?.status !== 'ARCHIVED' && <Button size="small" variant="outlined" onClick={() => fileInputRef.current?.click()} disabled={uploadImportMutation.isPending}>{uploadImportMutation.isPending ? 'Uploading...' : 'Upload workbook'}</Button>}{!quotation.data && !quotation.isLoading && selectedProject?.status !== 'ARCHIVED' && <Button size="small" variant="contained" onClick={() => selectedProject && createQuotationMutation.mutate(selectedProject.id)} disabled={createQuotationMutation.isPending}>Create quotation</Button>}</Stack><input ref={fileInputRef} type="file" accept=".xlsx" hidden onChange={handleQuotationFileSelected} /></Stack>
+            <Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography variant="h6">Detailed quotation</Typography><Typography className="muted">The proposed project amount is separate from each detailed revision total.</Typography></Box><Stack direction="row" spacing={1}>{canStartQuotationRevision && <Button size="small" variant="outlined" onClick={() => setRevisionDialogOpen(true)}>New revision from latest</Button>}{canUploadQuotation && !quotation.isLoading && <Button size="small" variant="outlined" onClick={() => fileInputRef.current?.click()} disabled={uploadImportMutation.isPending || createQuotationMutation.isPending}>{uploadImportMutation.isPending || createQuotationMutation.isPending ? 'Preparing upload...' : quotation.data?.revisions.length ? 'Upload next revision workbook' : 'Upload detailed quotation'}</Button>}</Stack><input ref={fileInputRef} type="file" accept=".xlsx" hidden onChange={handleQuotationFileSelected} /></Stack>
             {selectedProject?.status === 'ARCHIVED' && <Alert severity="info">This project is archived. Quotation records are available for reference only.</Alert>}
             {quotation.data?.status === 'ARCHIVED' && <Alert severity="info">This quotation is archived. Its revisions and import history are available for reference only.</Alert>}
             {quotation.isLoading && <Box className="records-loading"><CircularProgress size={22} /></Box>}
@@ -529,8 +642,9 @@ export default function App() {
             {createQuotationMutation.isError && <Alert severity="error">{createQuotationMutation.error.message}</Alert>}
             {uploadImportMutation.isError && <Alert severity="error">{uploadImportMutation.error.message}</Alert>}
             {quotation.data && <Typography variant="body2" className="muted">{quotation.data.quotation_number} · {quotation.data.status} · Current revision {quotation.data.current_revision_number || 'None'}</Typography>}
-            {quotation.data?.revisions.length === 0 && <Typography className="muted">No revisions yet. Create a revision manually or upload a workbook.</Typography>}
-            {quotation.data?.revisions.map((revision) => <Box className="activity-row" key={revision.id}><Box><Typography>{revision.label}</Typography><Typography variant="caption" className="muted">{revision.source_filename || revision.reason || 'Manual revision'} · {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(revision.grand_total)}</Typography></Box><Chip label={revision.status} size="small" className={`record-status status-${revision.status.toLowerCase()}`} />{revision.status !== 'FINALIZED' && quotation.data?.status !== 'ARCHIVED' && selectedProject?.status !== 'ARCHIVED' && <Button size="small" onClick={() => finalizeRevisionMutation.mutate(revision.id)} disabled={finalizeRevisionMutation.isPending}>Finalize</Button>}</Box>)}
+            {quotation.data?.revisions.length === 0 && <Typography className="muted">No detailed revisions yet. Upload an Excel quotation to begin.</Typography>}
+            {quotation.data?.revisions.some((revision) => revision.status !== 'FINALIZED') && <Alert severity="info">Finish editing and finalize the current draft before uploading or creating another revision.</Alert>}
+            {quotation.data?.revisions.map((revision) => <Box className="activity-row" key={revision.id}><Box><Typography>{revision.label}</Typography><Typography variant="caption" className="muted">{revision.source_filename || revision.reason || 'Quotation revision'} · {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(revision.grand_total)} · {revision.items.length} items</Typography></Box><Chip label={revision.status} size="small" className={`record-status status-${revision.status.toLowerCase()}`} /><Button size="small" onClick={() => openRevisionItems(revision)}>View items</Button><Button size="small" onClick={() => openRevisionComparison(revision.id)} disabled={createComparisonMutation.isPending}>Compare</Button>{revision.status !== 'FINALIZED' && quotation.data?.status !== 'ARCHIVED' && selectedProject?.status !== 'ARCHIVED' && <Button size="small" onClick={() => finalizeRevisionMutation.mutate(revision.id)} disabled={finalizeRevisionMutation.isPending}>Finalize</Button>}</Box>)}
           </Paper>
         </Stack>
       </DialogContent>
@@ -594,7 +708,7 @@ export default function App() {
             <Grid2 container spacing={1}>{['Civil', 'Structural', 'Electrical', 'Plumbing', 'Painting', 'Flooring', 'Other'].map((scope) => <Grid2 size={{ xs: 6, sm: 3 }} key={scope}><FormControlLabel control={<Checkbox checked={scopeOfWork.includes(scope)} onChange={() => setScopeOfWork((current) => current.includes(scope) ? current.filter((item) => item !== scope) : [...current, scope])} />} label={scope} /></Grid2>)}</Grid2>
             <Typography variant="h6">Description</Typography><TextField label="Project description" value={description} onChange={(event) => setDescription(event.target.value)} multiline minRows={4} />
             <Typography variant="h6">Financial information</Typography>
-            <Grid2 container spacing={2}>{[['Estimated cost', estimatedCost, setEstimatedCost], ['Quoted amount', quotedAmount, setQuotedAmount], ['Approved contract value', approvedContractValue, setApprovedContractValue], ['Advance received', advanceReceived, setAdvanceReceived], ['Tax / GST %', taxRate, setTaxRate]].map(([label, value, setter]) => <Grid2 size={{ xs: 12, sm: 6 }} key={label as string}><TextField fullWidth label={label as string} type="number" value={value as string} onChange={(event) => (setter as (value: string) => void)(event.target.value)} inputProps={{ min: 0, step: '0.01' }} /></Grid2>)}<Grid2 size={{ xs: 12 }}><TextField fullWidth label="Payment terms" value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)} /></Grid2></Grid2>
+            <Grid2 container spacing={2}>{[['Estimated cost', estimatedCost, setEstimatedCost], ['Proposed quotation amount', quotedAmount, setQuotedAmount], ['Approved contract value', approvedContractValue, setApprovedContractValue], ['Advance received', advanceReceived, setAdvanceReceived], ['Tax / GST %', taxRate, setTaxRate]].map(([label, value, setter]) => <Grid2 size={{ xs: 12, sm: 6 }} key={label as string}><TextField fullWidth label={label as string} type="number" value={value as string} onChange={(event) => (setter as (value: string) => void)(event.target.value)} inputProps={{ min: 0, step: '0.01' }} helperText={label === 'Proposed quotation amount' ? 'High-level project estimate; detailed revision totals are tracked separately.' : undefined} /></Grid2>)}<Grid2 size={{ xs: 12 }}><TextField fullWidth label="Payment terms" value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)} /></Grid2></Grid2>
             {projectMutation.isError && <Alert severity="error">{projectMutation.error.message}</Alert>}
           </Stack>
         </DialogContent>
@@ -652,8 +766,62 @@ export default function App() {
         <DialogActions><Button onClick={() => setSelectedClientId(null)}>Close</Button></DialogActions>
       </Dialog>
       <Dialog open={contactDialogOpen} onClose={() => setContactDialogOpen(false)} fullWidth maxWidth="sm"><DialogTitle>Add contact</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><TextField label="Name" value={newContactName} onChange={(event) => setNewContactName(event.target.value)} required autoFocus /><TextField label="Role" value={newContactRole} onChange={(event) => setNewContactRole(event.target.value)} /><TextField label="Phone" value={newContactPhone} onChange={(event) => setNewContactPhone(event.target.value)} error={Boolean(mobileError(newContactPhone))} helperText={mobileError(newContactPhone)} /><FormControl fullWidth><InputLabel>Contact type</InputLabel><Select value={newContactType} label="Contact type" onChange={(event) => setNewContactType(event.target.value)}>{['ADMIN', 'ENGINEER', 'SITE', 'ACCOUNTS', 'OTHER'].map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}</Select></FormControl><FormControlLabel control={<Checkbox checked={newContactPrimary} onChange={(event) => setNewContactPrimary(event.target.checked)} />} label="Primary contact" /></Stack></DialogContent><DialogActions><Button onClick={() => setContactDialogOpen(false)}>Cancel</Button><Button variant="contained" onClick={submitContact} disabled={!newContactName.trim() || contactMutation.isPending}>Save contact</Button></DialogActions></Dialog>
-      <Dialog open={revisionDialogOpen} onClose={() => setRevisionDialogOpen(false)} fullWidth maxWidth="sm"><DialogTitle>New quotation revision</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><TextField label="Reason" value={revisionReason} onChange={(event) => setRevisionReason(event.target.value)} /><TextField label="Notes" value={revisionNotes} onChange={(event) => setRevisionNotes(event.target.value)} multiline minRows={2} /><TextField label="Subtotal" type="number" value={revisionSubtotal} onChange={(event) => setRevisionSubtotal(event.target.value)} inputProps={{ min: 0, step: '0.01' }} /><TextField label="Discount" type="number" value={revisionDiscount} onChange={(event) => setRevisionDiscount(event.target.value)} inputProps={{ min: 0, step: '0.01' }} /><TextField label="Tax" type="number" value={revisionTax} onChange={(event) => setRevisionTax(event.target.value)} inputProps={{ min: 0, step: '0.01' }} /><TextField label="Grand total" type="number" value={revisionGrandTotal} onChange={(event) => setRevisionGrandTotal(event.target.value)} inputProps={{ min: 0, step: '0.01' }} />{createRevisionMutation.isError && <Alert severity="error">{createRevisionMutation.error.message}</Alert>}</Stack></DialogContent><DialogActions><Button onClick={() => setRevisionDialogOpen(false)}>Cancel</Button><Button variant="contained" onClick={() => createRevisionMutation.mutate()} disabled={!revisionGrandTotal.trim() || createRevisionMutation.isPending}>{createRevisionMutation.isPending ? 'Creating...' : 'Create revision'}</Button></DialogActions></Dialog>
-      <Dialog open={Boolean(importPreview)} onClose={() => setImportPreview(null)} fullWidth maxWidth="md"><DialogTitle>Review quotation import</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Typography variant="body2" className="muted">{importPreview?.original_filename}</Typography>{importPreview?.workbook_metadata.work_name && <Typography><strong>Workbook work:</strong> {importPreview.workbook_metadata.work_name}</Typography>}{importPreview?.workbook_metadata.client_name && <Typography><strong>Workbook client:</strong> {importPreview.workbook_metadata.client_name}</Typography>}{importPreview?.workbook_metadata.contractor_name && <Typography><strong>Contractor:</strong> {importPreview.workbook_metadata.contractor_name}</Typography>}{importPreview?.workbook_metadata.quotation_date && <Typography><strong>Quotation date:</strong> {importPreview.workbook_metadata.quotation_date}</Typography>}<Typography><strong>Importing against:</strong> {selectedProject?.name} | Client: {selectedProject?.client.name}</Typography><Typography variant="body2">Subtotal: {importPreview?.subtotal} | Items: {importPreview?.parsed_items.length} | Sections: {new Set(importPreview?.parsed_items.map((item) => item.section_name).filter(Boolean)).size}</Typography>{importPreview?.detected_sheets.some((sheet) => !sheet.parsed && ['QUANTITY_TAKEOFF', 'STEEL'].includes(sheet.classification)) && <Alert severity="info">Quantity takeoff and steel schedule tabs are kept in the original workbook; only priced quotation tabs are imported as line items.</Alert>}<Typography variant="h6">Line item preview</Typography>{importPreview?.parsed_items.slice(0, 10).map((item, index) => <Box className="activity-row" key={`${item.source_sheet}-${item.source_row}-${index}`}><Box><Typography>{item.description}</Typography><Typography variant="caption" className="muted">{item.quantity ?? '-'} {item.unit || ''} × {item.rate ?? '-'}</Typography></Box><Typography variant="body2">{item.amount ?? '-'}</Typography></Box>)}{importPreview && importPreview.parsed_items.length > 10 && <Typography variant="caption" className="muted">Showing first 10 of {importPreview.parsed_items.length} imported items.</Typography>}<Typography variant="h6">Detected sheets</Typography>{importPreview?.detected_sheets.map((sheet) => <Box className="activity-row" key={sheet.name}><Box><Typography>{sheet.name}</Typography><Typography variant="caption" className="muted">{sheet.classification}</Typography></Box><Typography variant="caption">{sheet.item_count} items</Typography><Chip label={sheet.parsed ? 'Imported' : ['QUANTITY_TAKEOFF', 'STEEL'].includes(sheet.classification) ? 'Source only' : 'Not imported'} size="small" color={sheet.parsed ? 'success' : 'default'} /></Box>)}{importPreview && importPreview.warnings.length > 0 && <Alert severity="warning">{importPreview.warnings.join(' ')}</Alert>}{confirmImportMutation.isError && <Alert severity="error">{confirmImportMutation.error.message}</Alert>}</Stack></DialogContent><DialogActions><Button onClick={() => cancelImportMutation.mutate()} disabled={cancelImportMutation.isPending}>Cancel import</Button><Button variant="contained" onClick={() => confirmImportMutation.mutate()} disabled={!importPreview?.parsed_items.length || confirmImportMutation.isPending}>{confirmImportMutation.isPending ? 'Confirming...' : 'Confirm import'}</Button></DialogActions></Dialog>
+      <Dialog open={revisionDialogOpen} onClose={() => setRevisionDialogOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>New revision from latest</DialogTitle>
+        <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+          <Alert severity="info">A new draft will copy every line and value from the latest finalized revision. The earlier revision remains unchanged.</Alert>
+          <TextField label="Reason" value={revisionReason} onChange={(event) => setRevisionReason(event.target.value)} />
+          <TextField label="Notes" value={revisionNotes} onChange={(event) => setRevisionNotes(event.target.value)} multiline minRows={2} />
+          {createRevisionMutation.isError && <Alert severity="error">{createRevisionMutation.error.message}</Alert>}
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => setRevisionDialogOpen(false)}>Cancel</Button><Button variant="contained" onClick={() => createRevisionMutation.mutate()} disabled={createRevisionMutation.isPending}>{createRevisionMutation.isPending ? 'Creating...' : 'Create draft revision'}</Button></DialogActions>
+      </Dialog>
+      <QuotationRevisionItemsDialog
+        open={revisionItemsDialogOpen}
+        revision={viewedRevision}
+        canEdit={Boolean(quotation.data?.status !== 'ARCHIVED' && selectedProject?.status !== 'ARCHIVED')}
+        isSaving={updateRevisionItemsMutation.isPending}
+        error={updateRevisionItemsMutation.error?.message}
+        onClose={() => { setRevisionItemsDialogOpen(false); setViewedRevision(null); updateRevisionItemsMutation.reset() }}
+        onSave={saveRevisionItems}
+      />
+      <Dialog open={Boolean(importPreview)} onClose={() => setImportPreview(null)} fullWidth maxWidth="xl">
+        <DialogTitle>Review quotation import</DialogTitle>
+        <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+          <Typography variant="body2" className="muted">{importPreview?.original_filename}</Typography>
+          {importPreview?.workbook_metadata.work_name && <Typography><strong>Workbook work:</strong> {importPreview.workbook_metadata.work_name}</Typography>}
+          {importPreview?.workbook_metadata.client_name && <Typography><strong>Workbook client:</strong> {importPreview.workbook_metadata.client_name}</Typography>}
+          {importPreview?.workbook_metadata.contractor_name && <Typography><strong>Contractor:</strong> {importPreview.workbook_metadata.contractor_name}</Typography>}
+          {importPreview?.workbook_metadata.quotation_date && <Typography><strong>Quotation date:</strong> {importPreview.workbook_metadata.quotation_date}</Typography>}
+          <Typography><strong>Importing against:</strong> {selectedProject?.name} | Client: {selectedProject?.client.name}</Typography>
+          <Typography variant="body2">Current line subtotal: {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(importItemValues.reduce((total, item) => total + (numberFromInput(item.amount) ?? 0), 0))} · Items: {importPreview?.parsed_items.length} · Sections: {new Set(importPreview?.parsed_items.map((item) => item.section_name).filter(Boolean)).size}</Typography>
+          {importPreview?.detected_sheets.some((sheet) => !sheet.parsed && ['QUANTITY_TAKEOFF', 'STEEL'].includes(sheet.classification)) && <Alert severity="info">Quantity takeoff and steel schedule tabs are kept in the original workbook; only priced quotation tabs are imported as line items.</Alert>}
+          <Alert severity="info">Review every imported line and adjust quantity, rate, or amount before saving this as a draft revision. The source workbook and import snapshot are retained unchanged.</Alert>
+          <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: '55vh' }}>
+            <Table size="small" stickyHeader aria-label="Imported quotation lines">
+              <TableHead><TableRow><TableCell>Section</TableCell><TableCell>Sl. No.</TableCell><TableCell>Description</TableCell><TableCell align="right">Quantity</TableCell><TableCell>Unit</TableCell><TableCell align="right">Rate</TableCell><TableCell align="right">Amount</TableCell><TableCell>Source</TableCell></TableRow></TableHead>
+              <TableBody>{importPreview?.parsed_items.map((item, index) => {
+                const values = importItemValues[index]
+                return <TableRow key={`${item.source_sheet}-${item.source_row}-${index}`} hover>
+                  <TableCell>{item.section_name || '—'}</TableCell>
+                  <TableCell>{item.sl_no || '—'}</TableCell>
+                  <TableCell sx={{ minWidth: 220, whiteSpace: 'normal' }}>{item.description}</TableCell>
+                  <TableCell align="right"><TextField size="small" type="number" value={values?.quantity ?? ''} onChange={(event) => updateImportItemValue(index, 'quantity', event.target.value)} disabled={confirmImportMutation.isPending} inputProps={{ min: 0, step: '0.001' }} sx={{ width: 110 }} /></TableCell>
+                  <TableCell>{item.unit || '—'}</TableCell>
+                  <TableCell align="right"><TextField size="small" type="number" value={values?.rate ?? ''} onChange={(event) => updateImportItemValue(index, 'rate', event.target.value)} disabled={confirmImportMutation.isPending} inputProps={{ min: 0, step: '0.01' }} sx={{ width: 130 }} /></TableCell>
+                  <TableCell align="right"><TextField size="small" type="number" value={values?.amount ?? ''} onChange={(event) => updateImportItemValue(index, 'amount', event.target.value)} disabled={confirmImportMutation.isPending} inputProps={{ min: 0, step: '0.01' }} sx={{ width: 140 }} /></TableCell>
+                  <TableCell><Typography variant="caption">{item.source_sheet} · row {item.source_row}</Typography></TableCell>
+                </TableRow>
+              })}</TableBody>
+            </Table>
+          </TableContainer>
+          <Typography variant="h6">Detected sheets</Typography>
+          {importPreview?.detected_sheets.map((sheet) => <Box className="activity-row" key={sheet.name}><Box><Typography>{sheet.name}</Typography><Typography variant="caption" className="muted">{sheet.classification}</Typography></Box><Typography variant="caption">{sheet.item_count} items</Typography><Chip label={sheet.parsed ? 'Imported' : ['QUANTITY_TAKEOFF', 'STEEL'].includes(sheet.classification) ? 'Source only' : 'Not imported'} size="small" color={sheet.parsed ? 'success' : 'default'} /></Box>)}
+          {importPreview && importPreview.warnings.length > 0 && <Alert severity="warning">{importPreview.warnings.join(' ')}</Alert>}
+          {confirmImportMutation.isError && <Alert severity="error">{confirmImportMutation.error.message}</Alert>}
+        </Stack></DialogContent>
+        <DialogActions><Button onClick={() => cancelImportMutation.mutate()} disabled={cancelImportMutation.isPending || confirmImportMutation.isPending}>Cancel import</Button><Button variant="contained" onClick={() => confirmImportMutation.mutate()} disabled={!importPreview?.parsed_items.length || confirmImportMutation.isPending || cancelImportMutation.isPending}>{confirmImportMutation.isPending ? 'Saving draft...' : 'Save as draft revision'}</Button></DialogActions>
+      </Dialog>
       <Snackbar open={Boolean(notice)} autoHideDuration={5000} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} onClose={() => setNotice(null)}>
         {notice ? <Alert severity={notice.severity} variant="filled" onClose={() => setNotice(null)}>{notice.message}</Alert> : undefined}
       </Snackbar>

@@ -14,6 +14,7 @@ class QuotationItem(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     revision_id: Mapped[str] = mapped_column(ForeignKey("quotation_revisions.id"), index=True)
+    item_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     section_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     sl_no: Mapped[str | None] = mapped_column(String(20), nullable=True)
     description: Mapped[str] = mapped_column(Text)

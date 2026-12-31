@@ -307,6 +307,21 @@ export async function getProjects(includeArchived = false): Promise<Project[]> {
   return response.json()
 }
 
+export type QuotationRevisionItem = {
+  id: string
+  revision_id: string
+  item_order: number
+  section_name?: string | null
+  sl_no?: string | null
+  description: string
+  quantity?: number | null
+  unit?: string | null
+  rate?: number | null
+  amount?: number | null
+  source_sheet: string
+  source_row: number
+}
+
 export type QuotationRevision = {
   id: string
   quotation_id: string
@@ -322,6 +337,7 @@ export type QuotationRevision = {
   grand_total: number
   created_at: string
   approved_at?: string
+  items: QuotationRevisionItem[]
 }
 
 export type Quotation = {
@@ -355,6 +371,69 @@ export type QuotationRevisionCreate = {
   discount: number
   tax: number
   grand_total: number
+}
+
+export type QuotationRevisionFromLatest = {
+  reason?: string
+  notes?: string
+}
+
+export type QuotationRevisionItemValueUpdate = {
+  id: string
+  quantity: number | null
+  rate: number | null
+  amount: number | null
+}
+
+export type QuotationRevisionSummary = {
+  id: string
+  revision_number: number
+  label: string
+  status: string
+  subtotal: number
+  grand_total: number
+}
+
+export type QuotationItemSnapshot = {
+  id: string
+  section_name?: string | null
+  sl_no?: string | null
+  description: string
+  quantity?: number | null
+  unit?: string | null
+  rate?: number | null
+  amount?: number | null
+  source_sheet: string
+  source_row: number
+}
+
+export type QuotationItemFieldChange = {
+  field: string
+  old_value: string | number | null
+  new_value: string | number | null
+}
+
+export type QuotationRevisionChange = {
+  id: string
+  old_item_id: string | null
+  new_item_id: string | null
+  change_type: 'ADDED' | 'REMOVED' | 'MODIFIED' | 'UNCHANGED' | 'POSSIBLE_MATCH'
+  match_method: string
+  confidence: number | null
+  resolution: string
+  old_snapshot: QuotationItemSnapshot | null
+  new_snapshot: QuotationItemSnapshot | null
+  changed_fields: QuotationItemFieldChange[]
+  financial_impact: number
+}
+
+export type QuotationRevisionComparison = {
+  id: string
+  quotation_id: string
+  previous_revision: QuotationRevisionSummary | null
+  revision: QuotationRevisionSummary
+  created_at: string
+  changes: QuotationRevisionChange[]
 }
 
 export async function getProjectQuotation(projectId: string): Promise<Quotation | null> {
@@ -393,9 +472,69 @@ export async function createQuotationRevision(quotationId: string, payload: Quot
   return response.json()
 }
 
+export async function createRevisionFromLatest(
+  quotationId: string,
+  payload: QuotationRevisionFromLatest,
+): Promise<QuotationRevision> {
+  const response = await apiFetch(`${API_URL}/api/quotations/${quotationId}/revisions/from-latest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) throw await apiError(response, 'Unable to create revision from the current quotation')
+  return response.json()
+}
+
+export async function updateQuotationRevisionItems(
+  revisionId: string,
+  items: QuotationRevisionItemValueUpdate[],
+): Promise<QuotationRevision> {
+  const response = await apiFetch(`${API_URL}/api/quotations/revisions/${revisionId}/items`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  })
+  if (!response.ok) throw await apiError(response, 'Unable to save quotation values')
+  return response.json()
+}
+
 export async function finalizeQuotationRevision(revisionId: string): Promise<QuotationRevision> {
   const response = await apiFetch(`${API_URL}/api/quotations/revisions/${revisionId}/finalize`, { method: 'POST' })
   if (!response.ok) throw await apiError(response, 'Unable to finalize revision')
+  return response.json()
+}
+
+export async function createRevisionComparison(revisionId: string): Promise<QuotationRevisionComparison> {
+  const response = await apiFetch(`${API_URL}/api/quotations/revisions/${revisionId}/comparison`, { method: 'POST' })
+  if (!response.ok) throw await apiError(response, 'Unable to compare revisions')
+  return response.json()
+}
+
+export async function resolveRevisionComparisonChange(
+  comparisonId: string,
+  changeId: string,
+  decision: 'ACCEPT' | 'REJECT',
+): Promise<QuotationRevisionComparison> {
+  const response = await apiFetch(`${API_URL}/api/quotations/comparisons/${comparisonId}/changes/${changeId}/resolve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  })
+  if (!response.ok) throw await apiError(response, 'Unable to resolve suggested match')
+  return response.json()
+}
+
+export async function manuallyMatchRevisionItems(
+  comparisonId: string,
+  oldItemId: string,
+  newItemId: string,
+): Promise<QuotationRevisionComparison> {
+  const response = await apiFetch(`${API_URL}/api/quotations/comparisons/${comparisonId}/manual-match`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_item_id: oldItemId, new_item_id: newItemId }),
+  })
+  if (!response.ok) throw await apiError(response, 'Unable to map revision items')
   return response.json()
 }
 
@@ -439,8 +578,15 @@ export async function uploadQuotationImport(quotationId: string, file: File): Pr
   return response.json()
 }
 
-export async function confirmQuotationImport(importId: string): Promise<QuotationRevision> {
-  const response = await apiFetch(`${API_URL}/api/quotations/imports/${importId}/confirm`, { method: 'POST' })
+export async function confirmQuotationImport(
+  importId: string,
+  itemValues: { item_index: number; quantity: number | null; rate: number | null; amount: number | null }[],
+): Promise<QuotationRevision> {
+  const response = await apiFetch(`${API_URL}/api/quotations/imports/${importId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ item_values: itemValues }),
+  })
   if (!response.ok) throw await apiError(response, 'Unable to confirm import')
   return response.json()
 }

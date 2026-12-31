@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.security import create_access_token
 from app.db.session import Base, SessionLocal, normalize_database_url
 from app.main import app
+from app.models.quotation_item import QuotationItem
 
 test_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 Base.metadata.create_all(bind=test_engine)
@@ -199,6 +200,218 @@ def test_quotation_revision_lifecycle() -> None:
     assert listed_quotation["revisions"][0]["status"] == "FINALIZED"
 
 
+def test_revision_comparison_persists_matches_and_supports_review_decisions() -> None:
+    client_response = client.post("/api/clients", json={"name": "Comparison Client", "client_type": "COMPANY"})
+    project_response = client.post(
+        "/api/projects",
+        json={"name": "Comparison Project", "client_id": client_response.json()["id"]},
+    )
+    quotation = client.post(f"/api/projects/{project_response.json()['id']}/quotation").json()
+    first_revision = client.post(
+        f"/api/quotations/{quotation['id']}/revisions",
+        json={"subtotal": 2550, "grand_total": 2550},
+    ).json()
+    assert client.post(f"/api/quotations/revisions/{first_revision['id']}/finalize").status_code == 200
+    second_revision = client.post(
+        f"/api/quotations/{quotation['id']}/revisions",
+        json={"subtotal": 2700, "grand_total": 2700},
+    ).json()
+
+    old_items = [
+        QuotationItem(
+            revision_id=first_revision["id"],
+            sl_no="1",
+            section_name="Civil",
+            description="RCC concrete M20",
+            quantity=10,
+            unit="m3",
+            rate=200,
+            amount=2000,
+            source_sheet="Estimate",
+            source_row=10,
+        ),
+        QuotationItem(
+            revision_id=first_revision["id"],
+            description='Supply 2" dia pipe',
+            quantity=5,
+            unit="m",
+            rate=100,
+            amount=500,
+            source_sheet="Estimate",
+            source_row=11,
+        ),
+        QuotationItem(
+            revision_id=first_revision["id"],
+            description="Excavation trench",
+            quantity=1,
+            unit="job",
+            rate=50,
+            amount=50,
+            source_sheet="Estimate",
+            source_row=12,
+        ),
+        QuotationItem(
+            revision_id=first_revision["id"],
+            description="Brick work in CM",
+            quantity=5,
+            unit="m3",
+            rate=100,
+            amount=500,
+            source_sheet="Estimate",
+            source_row=13,
+        ),
+        QuotationItem(
+            revision_id=first_revision["id"],
+            section_name="Finishes",
+            description="Exterior wall paint finish",
+            quantity=3,
+            unit="sqm",
+            rate=75,
+            amount=225,
+            source_sheet="Estimate",
+            source_row=14,
+        ),
+    ]
+    new_items = [
+        QuotationItem(
+            revision_id=second_revision["id"],
+            sl_no="1",
+            section_name="Civil",
+            description="RCC concrete M20",
+            quantity=12,
+            unit="m3",
+            rate=200,
+            amount=2400,
+            source_sheet="Estimate",
+            source_row=10,
+        ),
+        QuotationItem(
+            revision_id=second_revision["id"],
+            description="Supply 2 inch dia pipe",
+            quantity=5,
+            unit="m",
+            rate=100,
+            amount=500,
+            source_sheet="Estimate",
+            source_row=11,
+        ),
+        QuotationItem(
+            revision_id=second_revision["id"],
+            description="Electrical point",
+            quantity=1,
+            unit="job",
+            rate=200,
+            amount=200,
+            source_sheet="Estimate",
+            source_row=12,
+        ),
+        QuotationItem(
+            revision_id=second_revision["id"],
+            description="Brick work with CM",
+            quantity=5,
+            unit="m3",
+            rate=100,
+            amount=500,
+            source_sheet="Estimate",
+            source_row=13,
+        ),
+        QuotationItem(
+            revision_id=second_revision["id"],
+            section_name="Finishes",
+            description="Exterior wall coating finish",
+            quantity=3,
+            unit="sqm",
+            rate=75,
+            amount=225,
+            source_sheet="Estimate",
+            source_row=14,
+        ),
+    ]
+    with SessionLocal() as db:
+        db.add_all(old_items + new_items)
+        db.commit()
+
+    compare_response = client.post(f"/api/quotations/revisions/{second_revision['id']}/comparison")
+    assert compare_response.status_code == 200
+    comparison = compare_response.json()
+    assert comparison["previous_revision"]["id"] == first_revision["id"]
+    assert comparison["revision"]["id"] == second_revision["id"]
+
+    by_type = {}
+    for change in comparison["changes"]:
+        by_type.setdefault(change["change_type"], []).append(change)
+    assert len(by_type["MODIFIED"]) == 1
+    assert by_type["MODIFIED"][0]["match_method"] == "REFERENCE_CODE"
+    assert by_type["MODIFIED"][0]["financial_impact"] == 400
+    assert len(by_type["UNCHANGED"]) == 1
+    assert by_type["UNCHANGED"][0]["match_method"] == "DESCRIPTION"
+    assert len(by_type["POSSIBLE_MATCH"]) == 2
+    assert all(change["resolution"] == "PENDING" for change in by_type["POSSIBLE_MATCH"])
+    assert len(by_type["REMOVED"]) == 1
+    assert len(by_type["ADDED"]) == 1
+
+    repeated = client.post(f"/api/quotations/revisions/{second_revision['id']}/comparison").json()
+    assert repeated["id"] == comparison["id"]
+    assert len(repeated["changes"]) == len(comparison["changes"])
+
+    possible = next(
+        change for change in by_type["POSSIBLE_MATCH"]
+        if change["old_snapshot"]["description"] == "Brick work in CM"
+    )
+    accepted = client.post(
+        f"/api/quotations/comparisons/{comparison['id']}/changes/{possible['id']}/resolve",
+        json={"decision": "ACCEPT"},
+    )
+    assert accepted.status_code == 200
+    accepted_change = next(item for item in accepted.json()["changes"] if item["id"] == possible["id"])
+    assert accepted_change["change_type"] == "MODIFIED"
+    assert accepted_change["resolution"] == "CONFIRMED"
+
+    rejected_suggestion = next(
+        change for change in by_type["POSSIBLE_MATCH"]
+        if change["old_snapshot"]["description"] == "Exterior wall paint finish"
+    )
+    rejected = client.post(
+        f"/api/quotations/comparisons/{comparison['id']}/changes/{rejected_suggestion['id']}/resolve",
+        json={"decision": "REJECT"},
+    )
+    assert rejected.status_code == 200
+    rejected_changes = rejected.json()["changes"]
+    assert any(
+        change["change_type"] == "ADDED"
+        and change["new_snapshot"]["description"] == "Exterior wall coating finish"
+        for change in rejected_changes
+    )
+    assert any(
+        change["change_type"] == "REMOVED"
+        and change["old_snapshot"]["description"] == "Exterior wall paint finish"
+        for change in rejected_changes
+    )
+
+    removed = next(
+        item for item in rejected_changes
+        if item["change_type"] == "REMOVED" and item["old_snapshot"]["description"] == "Excavation trench"
+    )
+    added = next(
+        item for item in rejected_changes
+        if item["change_type"] == "ADDED" and item["new_snapshot"]["description"] == "Electrical point"
+    )
+    manual_match = client.post(
+        f"/api/quotations/comparisons/{comparison['id']}/manual-match",
+        json={"old_item_id": removed["old_item_id"], "new_item_id": added["new_item_id"]},
+    )
+    assert manual_match.status_code == 200
+    manually_matched_change = next(
+        item for item in manual_match.json()["changes"]
+        if item["match_method"] == "MANUAL"
+        and item["old_snapshot"]
+        and item["old_snapshot"]["description"] == "Excavation trench"
+    )
+    assert manually_matched_change["change_type"] == "MODIFIED"
+    assert manually_matched_change["resolution"] == "CONFIRMED"
+    assert client.get(f"/api/quotations/comparisons/{comparison['id']}").status_code == 200
+
+
 def test_archived_quotation_retains_history_and_rejects_changes() -> None:
     client_response = client.post("/api/clients", json={"name": "Archive Quote Client", "client_type": "COMPANY"})
     project_response = client.post("/api/projects", json={"name": "Archive Quote Project", "client_id": client_response.json()["id"]})
@@ -237,7 +450,10 @@ def test_archived_quotation_retains_history_and_rejects_changes() -> None:
 def test_quotation_excel_import_from_real_workbook() -> None:
     client_response = client.post("/api/clients", json={"name": "Import Client", "client_type": "INDIVIDUAL"})
     client_id = client_response.json()["id"]
-    project_response = client.post("/api/projects", json={"name": "Import Project", "client_id": client_id})
+    project_response = client.post(
+        "/api/projects",
+        json={"name": "Import Project", "client_id": client_id, "quoted_amount": 123456},
+    )
     project_id = project_response.json()["id"]
     quotation = client.post(f"/api/projects/{project_id}/quotation").json()
 
@@ -266,12 +482,79 @@ def test_quotation_excel_import_from_real_workbook() -> None:
     assert "Steel Bbs" in unparsed_sheet_names
     assert not any("Sheet 'Details " in warning or "Sheet 'Steel Bbs'" in warning for warning in import_record["warnings"])
 
-    confirm_response = client.post(f"/api/quotations/imports/{import_record['id']}/confirm")
+    original_items = import_record["parsed_items"]
+    first_item = original_items[0]
+    edited_amount = float(first_item["amount"] or 0) + 25.5
+    confirm_response = client.post(
+        f"/api/quotations/imports/{import_record['id']}/confirm",
+        json={"item_values": [{"item_index": 0, "amount": edited_amount}]},
+    )
     assert confirm_response.status_code == 201
     revision = confirm_response.json()
     assert revision["source_filename"] == fixture_path.name
-    assert revision["subtotal"] == import_record["subtotal"]
+    assert revision["subtotal"] == round(import_record["subtotal"] + 25.5, 2)
     assert len(revision["items"]) == len(import_record["parsed_items"])
+    edited_item = next(
+        item for item in revision["items"]
+        if item["source_sheet"] == first_item["source_sheet"] and item["source_row"] == first_item["source_row"]
+    )
+    assert edited_item["amount"] == edited_amount
+    assert edited_item["item_order"] == 0
+    retained_import = client.get(f"/api/quotations/imports/{import_record['id']}").json()
+    assert retained_import["parsed_items"] == original_items
+
+    comparison_before_edit = client.post(f"/api/quotations/revisions/{revision['id']}/comparison").json()
+    updated_values = [
+        {
+            "id": item["id"],
+            "quantity": item["quantity"],
+            "rate": item["rate"],
+            "amount": (item["amount"] or 0) + 1,
+        }
+        for item in revision["items"]
+    ]
+    update_response = client.put(
+        f"/api/quotations/revisions/{revision['id']}/items",
+        json={"items": updated_values},
+    )
+    assert update_response.status_code == 200
+    updated_revision = update_response.json()
+    expected_subtotal = round(sum(value["amount"] for value in updated_values), 2)
+    assert updated_revision["subtotal"] == expected_subtotal
+    assert updated_revision["grand_total"] == expected_subtotal
+    comparison_after_edit = client.post(f"/api/quotations/revisions/{revision['id']}/comparison").json()
+    assert comparison_after_edit["id"] != comparison_before_edit["id"]
+
+    assert client.post(f"/api/quotations/revisions/{revision['id']}/finalize").status_code == 200
+    assert client.put(
+        f"/api/quotations/revisions/{revision['id']}/items",
+        json={"items": updated_values},
+    ).status_code == 409
+
+    clone_response = client.post(
+        f"/api/quotations/{quotation['id']}/revisions/from-latest",
+        json={"reason": "Customer requested changes"},
+    )
+    assert clone_response.status_code == 201
+    cloned_revision = clone_response.json()
+    assert cloned_revision["revision_number"] == 2
+    assert cloned_revision["reason"] == "Customer requested changes"
+    assert len(cloned_revision["items"]) == len(updated_revision["items"])
+    for original, copied in zip(updated_revision["items"], cloned_revision["items"]):
+        assert copied["id"] != original["id"]
+        assert copied["item_order"] == original["item_order"]
+        assert copied["description"] == original["description"]
+        assert copied["quantity"] == original["quantity"]
+        assert copied["rate"] == original["rate"]
+        assert copied["amount"] == original["amount"]
+
+    with fixture_path.open("rb") as file:
+        blocked_upload = client.post(
+            f"/api/quotations/{quotation['id']}/imports",
+            files={"file": (fixture_path.name, file, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    assert blocked_upload.status_code == 409
+    assert client.get(f"/api/projects/{project_id}").json()["quoted_amount"] == 123456
 
     repeat_confirm_response = client.post(f"/api/quotations/imports/{import_record['id']}/confirm")
     assert repeat_confirm_response.status_code == 409
