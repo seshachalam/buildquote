@@ -4,7 +4,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0009_quotation_revision_comparisons"
+revision = "0009_quotation_comparison"
 down_revision = "0008_quotation_import_metadata"
 
 

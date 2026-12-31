@@ -35,7 +35,7 @@ def migrate() -> None:
         "quotation_revision_changes",
     }.issubset(tables)
     if current_revision == "0008_quotation_import_metadata" and comparison_tables_exist:
-        command.stamp(config, "0009_quotation_revision_comparisons")
+        command.stamp(config, "0009_quotation_comparison")
     command.upgrade(config, "head")
 
 

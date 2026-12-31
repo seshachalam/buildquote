@@ -5,7 +5,7 @@ import sqlalchemy as sa
 
 
 revision = "0010_quotation_item_order"
-down_revision = "0009_quotation_revision_comparisons"
+down_revision = "0009_quotation_comparison"
 
 
 def upgrade() -> None:
