@@ -258,7 +258,7 @@ def confirm_quotation_import(
         raise HTTPException(status_code=404, detail="Import not found")
     quotation = db.get(Quotation, import_record.quotation_id)
     try:
-        return confirm_import(db, quotation, import_record, payload.item_values if payload else None)
+        return confirm_import(db, quotation, import_record, payload)
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 

@@ -1,3 +1,4 @@
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -198,6 +199,134 @@ def test_quotation_revision_lifecycle() -> None:
     assert listed_quotation["project"]["name"] == "Quotation Project"
     assert listed_quotation["project"]["client"]["name"] == "Quotation Client"
     assert listed_quotation["revisions"][0]["status"] == "FINALIZED"
+
+
+def test_draft_revision_items_can_be_added_removed_and_edited() -> None:
+    client_id = client.post(
+        "/api/clients",
+        json={"name": "Revision Editor Client", "client_type": "INDIVIDUAL"},
+    ).json()["id"]
+    project_id = client.post(
+        "/api/projects",
+        json={"name": "Revision Editor Project", "client_id": client_id},
+    ).json()["id"]
+    quotation = client.post(f"/api/projects/{project_id}/quotation").json()
+    initial_revision = client.post(
+        f"/api/quotations/{quotation['id']}/revisions",
+        json={"subtotal": 0, "grand_total": 0},
+    ).json()
+    initial_update = client.put(
+        f"/api/quotations/revisions/{initial_revision['id']}/items",
+        json={
+            "items": [
+                {
+                    "id": None,
+                    "section_name": "Original",
+                    "sl_no": "1",
+                    "description": "Original calculated work",
+                    "quantity": 2,
+                    "unit": "hr",
+                    "rate": 10,
+                    "amount": 999,
+                },
+                {
+                    "id": None,
+                    "description": "Original lump sum",
+                    "quantity": None,
+                    "unit": None,
+                    "rate": None,
+                    "amount": 5.25,
+                },
+            ],
+        },
+    )
+    assert initial_update.status_code == 200
+    finalized_revision = initial_update.json()
+    assert finalized_revision["subtotal"] == 25.25
+    assert finalized_revision["items"][0]["amount"] == 20
+    assert finalized_revision["items"][1]["amount"] == 5.25
+    assert client.post(f"/api/quotations/revisions/{initial_revision['id']}/finalize").status_code == 200
+
+    cloned_revision = client.post(
+        f"/api/quotations/{quotation['id']}/revisions/from-latest",
+        json={"reason": "Revised scope"},
+    ).json()
+    existing_items = cloned_revision["items"]
+    comparison_before_edit = client.post(
+        f"/api/quotations/revisions/{cloned_revision['id']}/comparison",
+    ).json()
+
+    foreign_item_response = client.put(
+        f"/api/quotations/revisions/{cloned_revision['id']}/items",
+        json={
+            "items": [{
+                "id": finalized_revision["items"][0]["id"],
+                "description": "Not part of this draft",
+            }],
+        },
+    )
+    assert foreign_item_response.status_code == 409
+
+    update_response = client.put(
+        f"/api/quotations/revisions/{cloned_revision['id']}/items",
+        json={
+            "items": [
+                {
+                    "id": existing_items[0]["id"],
+                    "section_name": "Updated",
+                    "sl_no": "1A",
+                    "description": "Edited calculated work",
+                    "quantity": 3,
+                    "unit": "day",
+                    "rate": 12.5,
+                    "amount": 999,
+                },
+                {
+                    "id": None,
+                    "section_name": "Added",
+                    "sl_no": "2",
+                    "description": "New manual charge",
+                    "quantity": None,
+                    "unit": None,
+                    "rate": None,
+                    "amount": 8.75,
+                },
+            ],
+        },
+    )
+    assert update_response.status_code == 200
+    updated_revision = update_response.json()
+    assert len(updated_revision["items"]) == 2
+    assert updated_revision["subtotal"] == 46.25
+    assert updated_revision["grand_total"] == 46.25
+    assert updated_revision["items"][0]["item_order"] == 0
+    assert updated_revision["items"][0]["section_name"] == "Updated"
+    assert updated_revision["items"][0]["sl_no"] == "1A"
+    assert updated_revision["items"][0]["description"] == "Edited calculated work"
+    assert updated_revision["items"][0]["quantity"] == 3
+    assert updated_revision["items"][0]["unit"] == "day"
+    assert updated_revision["items"][0]["rate"] == 12.5
+    assert updated_revision["items"][0]["amount"] == 37.5
+    assert updated_revision["items"][1]["item_order"] == 1
+    assert updated_revision["items"][1]["description"] == "New manual charge"
+    assert updated_revision["items"][1]["amount"] == 8.75
+    assert updated_revision["items"][1]["source_sheet"] == "Manual entry"
+    assert updated_revision["items"][1]["source_row"] == 0
+    comparison_after_edit = client.post(
+        f"/api/quotations/revisions/{cloned_revision['id']}/comparison",
+    ).json()
+    assert comparison_after_edit["id"] != comparison_before_edit["id"]
+
+    retained_revision = client.get(f"/api/projects/{project_id}/quotation").json()["revisions"][1]
+    assert retained_revision["status"] == "FINALIZED"
+    assert len(retained_revision["items"]) == 2
+    assert retained_revision["items"][0]["description"] == "Original calculated work"
+    assert retained_revision["items"][1]["description"] == "Original lump sum"
+    assert client.post(f"/api/quotations/revisions/{cloned_revision['id']}/finalize").status_code == 200
+    assert client.put(
+        f"/api/quotations/revisions/{cloned_revision['id']}/items",
+        json={"items": [{"id": None, "description": "Cannot edit finalized"}]},
+    ).status_code == 409
 
 
 def test_revision_comparison_persists_matches_and_supports_review_decisions() -> None:
@@ -492,13 +621,26 @@ def test_quotation_excel_import_from_real_workbook() -> None:
     assert confirm_response.status_code == 201
     revision = confirm_response.json()
     assert revision["source_filename"] == fixture_path.name
-    assert revision["subtotal"] == round(import_record["subtotal"] + 25.5, 2)
+    expected_amounts = []
+    for index, item in enumerate(original_items):
+        if item["quantity"] is not None and item["rate"] is not None:
+            quantity = Decimal(str(item["quantity"])).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            rate = Decimal(str(item["rate"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            expected_amounts.append(float((quantity * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)))
+        else:
+            amount = edited_amount if index == 0 else item["amount"]
+            expected_amounts.append(
+                float(Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                if amount is not None
+                else None
+            )
+    assert revision["subtotal"] == round(sum(amount or 0 for amount in expected_amounts), 2)
     assert len(revision["items"]) == len(import_record["parsed_items"])
     edited_item = next(
         item for item in revision["items"]
         if item["source_sheet"] == first_item["source_sheet"] and item["source_row"] == first_item["source_row"]
     )
-    assert edited_item["amount"] == edited_amount
+    assert edited_item["amount"] == expected_amounts[0]
     assert edited_item["item_order"] == 0
     retained_import = client.get(f"/api/quotations/imports/{import_record['id']}").json()
     assert retained_import["parsed_items"] == original_items
@@ -519,7 +661,15 @@ def test_quotation_excel_import_from_real_workbook() -> None:
     )
     assert update_response.status_code == 200
     updated_revision = update_response.json()
-    expected_subtotal = round(sum(value["amount"] for value in updated_values), 2)
+    expected_amounts = []
+    for item, update in zip(revision["items"], updated_values):
+        if item["quantity"] is not None and item["rate"] is not None:
+            quantity = Decimal(str(item["quantity"])).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            rate = Decimal(str(item["rate"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            expected_amounts.append(float((quantity * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)))
+        else:
+            expected_amounts.append(update["amount"])
+    expected_subtotal = round(sum(expected_amounts), 2)
     assert updated_revision["subtotal"] == expected_subtotal
     assert updated_revision["grand_total"] == expected_subtotal
     comparison_after_edit = client.post(f"/api/quotations/revisions/{revision['id']}/comparison").json()
@@ -558,6 +708,97 @@ def test_quotation_excel_import_from_real_workbook() -> None:
 
     repeat_confirm_response = client.post(f"/api/quotations/imports/{import_record['id']}/confirm")
     assert repeat_confirm_response.status_code == 409
+
+
+def test_import_review_can_edit_add_remove_and_calculate_rows(tmp_path: Path) -> None:
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Quotation"
+    worksheet.append(["Sl.No.", "Description", "Quantity", "Unit", "Rate", "Amount"])
+    worksheet.append([1, "Existing work", 2, "sqm", 10, 20])
+    worksheet.append([2, "Remove this work", 1, "each", 40, 40])
+    fixture_path = tmp_path / "editable-import.xlsx"
+    workbook.save(fixture_path)
+
+    client_id = client.post(
+        "/api/clients",
+        json={"name": "Editable Import Client", "client_type": "INDIVIDUAL"},
+    ).json()["id"]
+    project_id = client.post(
+        "/api/projects",
+        json={"name": "Editable Import Project", "client_id": client_id},
+    ).json()["id"]
+    quotation = client.post(f"/api/projects/{project_id}/quotation").json()
+    with fixture_path.open("rb") as file:
+        upload_response = client.post(
+            f"/api/quotations/{quotation['id']}/imports",
+            files={"file": (fixture_path.name, file)},
+        )
+    assert upload_response.status_code == 201
+    import_record = upload_response.json()
+    original_items = import_record["parsed_items"]
+
+    invalid_response = client.post(
+        f"/api/quotations/imports/{import_record['id']}/confirm",
+        json={"items": [{"description": "  "}]},
+    )
+    assert invalid_response.status_code == 422
+
+    confirm_response = client.post(
+        f"/api/quotations/imports/{import_record['id']}/confirm",
+        json={
+            "items": [
+                {
+                    "item_index": 0,
+                    "section_name": "Revised section",
+                    "sl_no": "1A",
+                    "description": "Updated existing work",
+                    "quantity": 3,
+                    "unit": "sqm",
+                    "rate": 10,
+                    "amount": 999,
+                },
+                {
+                    "item_index": None,
+                    "section_name": "Added",
+                    "sl_no": "3",
+                    "description": "Added calculated work",
+                    "quantity": 2,
+                    "unit": "each",
+                    "rate": 5,
+                    "amount": 999,
+                },
+                {
+                    "item_index": None,
+                    "section_name": None,
+                    "sl_no": None,
+                    "description": "Lump-sum charge",
+                    "quantity": None,
+                    "unit": None,
+                    "rate": None,
+                    "amount": 7.5,
+                },
+            ],
+        },
+    )
+    assert confirm_response.status_code == 201
+    revision = confirm_response.json()
+    assert revision["subtotal"] == 47.5
+    assert len(revision["items"]) == 3
+    assert revision["items"][0]["description"] == "Updated existing work"
+    assert revision["items"][0]["amount"] == 30
+    assert revision["items"][0]["section_name"] == "Revised section"
+    assert revision["items"][0]["sl_no"] == "1A"
+    assert revision["items"][0]["unit"] == "sqm"
+    assert revision["items"][0]["source_sheet"] == original_items[0]["source_sheet"]
+    assert revision["items"][0]["source_row"] == original_items[0]["source_row"]
+    assert revision["items"][1]["description"] == "Added calculated work"
+    assert revision["items"][1]["amount"] == 10
+    assert revision["items"][1]["source_sheet"] == "Manual entry"
+    assert revision["items"][1]["source_row"] == 0
+    assert revision["items"][2]["description"] == "Lump-sum charge"
+    assert revision["items"][2]["amount"] == 7.5
+    assert client.get(f"/api/quotations/imports/{import_record['id']}").json()["parsed_items"] == original_items
 
 
 def test_quotation_import_parses_rv_college_style_sheet_without_double_counting_totals(tmp_path: Path) -> None:

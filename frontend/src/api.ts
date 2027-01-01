@@ -379,8 +379,12 @@ export type QuotationRevisionFromLatest = {
 }
 
 export type QuotationRevisionItemValueUpdate = {
-  id: string
+  id: string | null
+  section_name: string | null
+  sl_no: string | null
+  description: string
   quantity: number | null
+  unit: string | null
   rate: number | null
   amount: number | null
 }
@@ -557,6 +561,17 @@ export type QuotationItemPreview = {
   source_row: number
 }
 
+export type QuotationImportItemUpdate = {
+  item_index: number | null
+  section_name: string | null
+  sl_no: string | null
+  description: string
+  quantity: number | null
+  unit: string | null
+  rate: number | null
+  amount: number | null
+}
+
 export type QuotationImport = {
   id: string
   quotation_id: string
@@ -580,12 +595,12 @@ export async function uploadQuotationImport(quotationId: string, file: File): Pr
 
 export async function confirmQuotationImport(
   importId: string,
-  itemValues: { item_index: number; quantity: number | null; rate: number | null; amount: number | null }[],
+  items: QuotationImportItemUpdate[],
 ): Promise<QuotationRevision> {
   const response = await apiFetch(`${API_URL}/api/quotations/imports/${importId}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ item_values: itemValues }),
+    body: JSON.stringify({ items }),
   })
   if (!response.ok) throw await apiError(response, 'Unable to confirm import')
   return response.json()

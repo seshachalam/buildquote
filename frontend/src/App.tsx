@@ -1,4 +1,4 @@
-import { archiveClient, archiveProject, archiveQuotation, cancelQuotationImport, closeProject, confirmQuotationImport, createClient, createClientContact, createProject, createProjectQuotation, createRevisionFromLatest, createRevisionComparison, finalizeQuotationRevision, getAccessToken, getClientContacts, getClientProjects, getClients, getCurrentUser, getDashboardSummary, getProjectQuotation, getProjects, getQuotations, login, manuallyMatchRevisionItems, resolveRevisionComparisonChange, setAccessToken, updateClient, updateProject, updateQuotationRevisionItems, uploadQuotationImport, type Client, type Project, type Quotation, type QuotationImport, type QuotationListItem, type QuotationRevision, type QuotationRevisionItemValueUpdate, type QuotationRevisionComparison } from './api'
+import { archiveClient, archiveProject, archiveQuotation, cancelQuotationImport, closeProject, confirmQuotationImport, createClient, createClientContact, createProject, createProjectQuotation, createRevisionFromLatest, createRevisionComparison, finalizeQuotationRevision, getAccessToken, getClientContacts, getClientProjects, getClients, getCurrentUser, getDashboardSummary, getProjectQuotation, getProjects, getQuotations, login, manuallyMatchRevisionItems, resolveRevisionComparisonChange, setAccessToken, updateClient, updateProject, updateQuotationRevisionItems, uploadQuotationImport, type Client, type Project, type Quotation, type QuotationImport, type QuotationImportItemUpdate, type QuotationListItem, type QuotationRevision, type QuotationRevisionItemValueUpdate, type QuotationRevisionComparison } from './api'
 import { dateOrderError, emailError, gstinError, mobileError, panError, pinCodeError, stateError, websiteError, INDIAN_STATES, negativeAmountError, taxRateError, advanceError, quotationWarning } from './validation'
 import ClientsScreen from './features/clients/ClientsScreen'
 import ExecutiveDashboard from './features/dashboard/ExecutiveDashboard'
@@ -7,6 +7,7 @@ import { canArchiveProject, isProjectClosed } from './features/projects/projectS
 import QuotationsScreen from './features/quotations/QuotationsScreen'
 import RevisionComparisonDialog from './features/quotations/RevisionComparisonDialog'
 import QuotationRevisionItemsDialog from './features/quotations/QuotationRevisionItemsDialog'
+import { calculateQuotationLineAmount } from './features/quotations/quotationMath'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid2, InputLabel, MenuItem, Paper, Select, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
@@ -29,10 +30,40 @@ type ProjectMatch = {
 
 type ArchiveTarget = { kind: 'client'; id: string; label: string } | { kind: 'project'; id: string; label: string } | { kind: 'quotation'; id: string; label: string }
 
+type EditableImportItem = {
+  row_key: string
+  item_index: number | null
+  section_name: string
+  sl_no: string
+  description: string
+  quantity: string
+  unit: string
+  rate: string
+  amount: string
+  source_sheet: string
+  source_row: number | null
+}
+
+type EditableImportField = 'section_name' | 'sl_no' | 'description' | 'quantity' | 'unit' | 'rate' | 'amount'
+
 function numberFromInput(value: string): number | null {
   if (!value.trim()) return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
+}
+
+function calculateImportLineAmount(item: EditableImportItem): number | null {
+  return calculateQuotationLineAmount(
+    numberFromInput(item.quantity),
+    numberFromInput(item.rate),
+    numberFromInput(item.amount),
+  )
+}
+
+function isNonNegativeNumberInput(value: string): boolean {
+  if (!value.trim()) return true
+  const number = numberFromInput(value)
+  return number !== null && number >= 0
 }
 
 export default function App() {
@@ -343,7 +374,7 @@ export default function App() {
       queryClient.invalidateQueries({ queryKey: ['quotation', selectedProject?.id] })
       queryClient.invalidateQueries({ queryKey: ['quotations'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
-      showSuccess(`${updatedRevision.label} draft values saved.`)
+      showSuccess(`${updatedRevision.label} draft items saved.`)
     },
   })
   const finalizeRevisionMutation = useMutation({
@@ -370,7 +401,7 @@ export default function App() {
     onSuccess: (comparison) => setRevisionComparison(comparison),
   })
   const [importPreview, setImportPreview] = useState<QuotationImport | null>(null)
-  const [importItemValues, setImportItemValues] = useState<{ item_index: number; quantity: string; rate: string; amount: string }[]>([])
+  const [importItemValues, setImportItemValues] = useState<EditableImportItem[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const uploadImportMutation = useMutation({
     mutationFn: ({ quotationId, file }: { quotationId: string; file: File }) => uploadQuotationImport(quotationId, file),
@@ -378,20 +409,31 @@ export default function App() {
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] })
       setImportPreview(data)
       setImportItemValues(data.parsed_items.map((item, item_index) => ({
+        row_key: `import-${item_index}-${item.source_sheet}-${item.source_row}`,
         item_index,
+        section_name: item.section_name ?? '',
+        sl_no: item.sl_no ?? '',
+        description: item.description,
         quantity: item.quantity == null ? '' : String(item.quantity),
+        unit: item.unit ?? '',
         rate: item.rate == null ? '' : String(item.rate),
         amount: item.amount == null ? '' : String(item.amount),
+        source_sheet: item.source_sheet,
+        source_row: item.source_row,
       })))
       showSuccess('Workbook analyzed. Review the import before saving it as a revision.')
     },
   })
   const confirmImportMutation = useMutation({
-    mutationFn: () => confirmQuotationImport(importPreview!.id, importItemValues.map((item) => ({
+    mutationFn: () => confirmQuotationImport(importPreview!.id, importItemValues.map((item): QuotationImportItemUpdate => ({
       item_index: item.item_index,
+      section_name: item.section_name.trim() || null,
+      sl_no: item.sl_no.trim() || null,
+      description: item.description.trim(),
       quantity: numberFromInput(item.quantity),
+      unit: item.unit.trim() || null,
       rate: numberFromInput(item.rate),
-      amount: numberFromInput(item.amount),
+      amount: calculateImportLineAmount(item),
     }))),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['quotation', selectedProject?.id] })
@@ -684,13 +726,28 @@ const findDuplicateProjects = (): ProjectMatch[] => {
     updateRevisionItemsMutation.mutate({ revisionId: viewedRevision.id, items })
   }
   const updateImportItemValue = (
-    itemIndex: number,
-    field: 'quantity' | 'rate' | 'amount',
+    rowKey: string,
+    field: EditableImportField,
     rawValue: string,
   ) => {
-    setImportItemValues((current) => current.map((item) => item.item_index === itemIndex
+    setImportItemValues((current) => current.map((item) => item.row_key === rowKey
       ? { ...item, [field]: rawValue }
       : item))
+  }
+  const addImportItem = () => {
+    setImportItemValues((current) => [...current, {
+      row_key: crypto.randomUUID(),
+      item_index: null,
+      section_name: '',
+      sl_no: '',
+      description: '',
+      quantity: '',
+      unit: '',
+      rate: '',
+      amount: '',
+      source_sheet: 'Manual entry',
+      source_row: null,
+    }])
   }
   const openRevisionComparison = (revisionId: string) => {
     setRevisionComparison(null)
@@ -1159,25 +1216,32 @@ const findDuplicateProjects = (): ProjectMatch[] => {
           {importPreview?.workbook_metadata.contractor_name && <Typography><strong>Contractor:</strong> {importPreview.workbook_metadata.contractor_name}</Typography>}
           {importPreview?.workbook_metadata.quotation_date && <Typography><strong>Quotation date:</strong> {importPreview.workbook_metadata.quotation_date}</Typography>}
           <Typography><strong>Importing against:</strong> {selectedProject?.name} | Client: {selectedProject?.client.name}</Typography>
-          <Typography variant="body2">Current line subtotal: {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(importItemValues.reduce((total, item) => total + (numberFromInput(item.amount) ?? 0), 0))} · Items: {importPreview?.parsed_items.length} · Sections: {new Set(importPreview?.parsed_items.map((item) => item.section_name).filter(Boolean)).size}</Typography>
+          <Typography variant="body2">Current line subtotal: {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(importItemValues.reduce((total, item) => total + (calculateImportLineAmount(item) ?? 0), 0))} · Items: {importItemValues.length} · Sections: {new Set(importItemValues.map((item) => item.section_name.trim()).filter(Boolean)).size}</Typography>
           {importPreview?.detected_sheets.some((sheet) => !sheet.parsed && ['QUANTITY_TAKEOFF', 'STEEL'].includes(sheet.classification)) && <Alert severity="info">Quantity takeoff and steel schedule tabs are kept in the original workbook; only priced quotation tabs are imported as line items.</Alert>}
-          <Alert severity="info">Review every imported line and adjust quantity, rate, or amount before saving this as a draft revision. The source workbook and import snapshot are retained unchanged.</Alert>
+          <Alert severity="info">Edit, add, or remove lines before saving. When quantity and rate are both provided, BuildQuote calculates the amount; otherwise the amount is treated as a manual lump sum. The original workbook and parsed import snapshot remain unchanged.</Alert>
+          <Button variant="outlined" onClick={addImportItem} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending} sx={{ alignSelf: 'flex-start' }}>Add line item</Button>
           <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: '55vh' }}>
             <Table size="small" stickyHeader aria-label="Imported quotation lines">
-              <TableHead><TableRow><TableCell>Section</TableCell><TableCell>Sl. No.</TableCell><TableCell>Description</TableCell><TableCell align="right">Quantity</TableCell><TableCell>Unit</TableCell><TableCell align="right">Rate</TableCell><TableCell align="right">Amount</TableCell><TableCell>Source</TableCell></TableRow></TableHead>
-              <TableBody>{importPreview?.parsed_items.map((item, index) => {
-                const values = importItemValues[index]
-                return <TableRow key={`${item.source_sheet}-${item.source_row}-${index}`} hover>
-                  <TableCell>{item.section_name || '—'}</TableCell>
-                  <TableCell>{item.sl_no || '—'}</TableCell>
-                  <TableCell sx={{ minWidth: 220, whiteSpace: 'normal' }}>{item.description}</TableCell>
-                  <TableCell align="right"><TextField size="small" type="number" value={values?.quantity ?? ''} onChange={(event) => updateImportItemValue(index, 'quantity', event.target.value)} disabled={confirmImportMutation.isPending} inputProps={{ min: 0, step: '0.001' }} sx={{ width: 110 }} /></TableCell>
-                  <TableCell>{item.unit || '—'}</TableCell>
-                  <TableCell align="right"><TextField size="small" type="number" value={values?.rate ?? ''} onChange={(event) => updateImportItemValue(index, 'rate', event.target.value)} disabled={confirmImportMutation.isPending} inputProps={{ min: 0, step: '0.01' }} sx={{ width: 130 }} /></TableCell>
-                  <TableCell align="right"><TextField size="small" type="number" value={values?.amount ?? ''} onChange={(event) => updateImportItemValue(index, 'amount', event.target.value)} disabled={confirmImportMutation.isPending} inputProps={{ min: 0, step: '0.01' }} sx={{ width: 140 }} /></TableCell>
-                  <TableCell><Typography variant="caption">{item.source_sheet} · row {item.source_row}</Typography></TableCell>
+              <TableHead><TableRow><TableCell>Section</TableCell><TableCell>Sl. No.</TableCell><TableCell>Description</TableCell><TableCell align="right">Quantity</TableCell><TableCell>Unit</TableCell><TableCell align="right">Rate</TableCell><TableCell align="right">Amount</TableCell><TableCell>Source</TableCell><TableCell>Action</TableCell></TableRow></TableHead>
+              <TableBody>{importItemValues.map((values) => {
+                const quantity = numberFromInput(values.quantity)
+                const rate = numberFromInput(values.rate)
+                const amount = calculateImportLineAmount(values)
+                const amountIsCalculated = quantity !== null && rate !== null
+                return <TableRow key={values.row_key} hover>
+                  <TableCell><TextField size="small" value={values.section_name} onChange={(event) => updateImportItemValue(values.row_key, 'section_name', event.target.value)} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending} sx={{ width: 140 }} /></TableCell>
+                  <TableCell><TextField size="small" value={values.sl_no} onChange={(event) => updateImportItemValue(values.row_key, 'sl_no', event.target.value)} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending} sx={{ width: 90 }} /></TableCell>
+                  <TableCell sx={{ minWidth: 220 }}><TextField size="small" fullWidth value={values.description} onChange={(event) => updateImportItemValue(values.row_key, 'description', event.target.value)} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending} required /></TableCell>
+                  <TableCell align="right"><TextField size="small" type="number" value={values.quantity} onChange={(event) => updateImportItemValue(values.row_key, 'quantity', event.target.value)} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending} inputProps={{ min: 0, step: '0.001' }} sx={{ width: 110 }} /></TableCell>
+                  <TableCell><TextField size="small" value={values.unit} onChange={(event) => updateImportItemValue(values.row_key, 'unit', event.target.value)} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending} sx={{ width: 85 }} /></TableCell>
+                  <TableCell align="right"><TextField size="small" type="number" value={values.rate} onChange={(event) => updateImportItemValue(values.row_key, 'rate', event.target.value)} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending} inputProps={{ min: 0, step: '0.01' }} sx={{ width: 130 }} /></TableCell>
+                  <TableCell align="right"><TextField size="small" type="number" value={amount ?? ''} onChange={(event) => updateImportItemValue(values.row_key, 'amount', event.target.value)} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending || amountIsCalculated} inputProps={{ min: 0, step: '0.01' }} helperText={amountIsCalculated ? 'Qty × rate' : 'Manual'} sx={{ width: 140 }} /></TableCell>
+                  <TableCell><Typography variant="caption">{values.source_row === null ? 'Manual entry' : `${values.source_sheet} · row ${values.source_row}`}</Typography></TableCell>
+                  <TableCell><Button size="small" color="error" onClick={() => setImportItemValues((current) => current.filter((item) => item.row_key !== values.row_key))} disabled={confirmImportMutation.isPending || cancelImportMutation.isPending}>Remove</Button></TableCell>
                 </TableRow>
-              })}</TableBody>
+              })}
+              {importItemValues.length === 0 && <TableRow><TableCell colSpan={9} align="center">No line items. Add a line item to continue.</TableCell></TableRow>}
+              </TableBody>
             </Table>
           </TableContainer>
           <Typography variant="h6">Detected sheets</Typography>
@@ -1185,7 +1249,7 @@ const findDuplicateProjects = (): ProjectMatch[] => {
           {importPreview && importPreview.warnings.length > 0 && <Alert severity="warning">{importPreview.warnings.join(' ')}</Alert>}
           {confirmImportMutation.isError && <Alert severity="error">{confirmImportMutation.error.message}</Alert>}
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => cancelImportMutation.mutate()} disabled={cancelImportMutation.isPending || confirmImportMutation.isPending}>Cancel import</Button><Button variant="contained" onClick={() => confirmImportMutation.mutate()} disabled={!importPreview?.parsed_items.length || confirmImportMutation.isPending || cancelImportMutation.isPending}>{confirmImportMutation.isPending ? 'Saving draft...' : 'Save as draft revision'}</Button></DialogActions>
+        <DialogActions><Button onClick={() => cancelImportMutation.mutate()} disabled={cancelImportMutation.isPending || confirmImportMutation.isPending}>Cancel import</Button><Button variant="contained" onClick={() => confirmImportMutation.mutate()} disabled={!importItemValues.length || importItemValues.some((item) => !item.description.trim() || !isNonNegativeNumberInput(item.quantity) || !isNonNegativeNumberInput(item.rate) || !isNonNegativeNumberInput(item.amount)) || confirmImportMutation.isPending || cancelImportMutation.isPending}>{confirmImportMutation.isPending ? 'Saving draft...' : 'Save as draft revision'}</Button></DialogActions>
       </Dialog>
       <Snackbar open={Boolean(notice)} autoHideDuration={5000} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} onClose={() => setNotice(null)}>
         {notice ? <Alert severity={notice.severity} variant="filled" onClose={() => setNotice(null)}>{notice.message}</Alert> : undefined}

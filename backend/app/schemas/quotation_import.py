@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class QuotationItemNumericOverride(BaseModel):
@@ -10,15 +10,49 @@ class QuotationItemNumericOverride(BaseModel):
     amount: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
+class QuotationImportItemUpdate(BaseModel):
+    item_index: int | None = Field(default=None, ge=0)
+    section_name: str | None = Field(default=None, max_length=200)
+    sl_no: str | None = Field(default=None, max_length=20)
+    description: str = Field(min_length=1)
+    quantity: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    unit: str | None = Field(default=None, max_length=30)
+    rate: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    amount: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @field_validator("description")
+    @classmethod
+    def description_must_not_be_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Description is required")
+        return cleaned
+
+
 class QuotationImportConfirm(BaseModel):
+    items: list[QuotationImportItemUpdate] | None = None
     item_values: list[QuotationItemNumericOverride] = Field(default_factory=list)
 
 
 class QuotationRevisionItemValueUpdate(BaseModel):
-    id: str
+    id: str | None = None
+    section_name: str | None = Field(default=None, max_length=200)
+    sl_no: str | None = Field(default=None, max_length=20)
+    description: str | None = Field(default=None, min_length=1)
     quantity: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    unit: str | None = Field(default=None, max_length=30)
     rate: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     amount: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @field_validator("description")
+    @classmethod
+    def description_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Description is required")
+        return cleaned
 
 
 class QuotationRevisionItemsUpdate(BaseModel):

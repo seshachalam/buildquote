@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -8,7 +8,12 @@ from app.models.quotation import Quotation, QuotationRevision
 from app.models.quotation_item import QuotationImport, QuotationItem
 from app.models.project import Project
 from app.schemas.quotation import QuotationRevisionCreate, QuotationRevisionFromLatest
-from app.schemas.quotation_import import QuotationItemNumericOverride, QuotationRevisionItemsUpdate
+from app.schemas.quotation_import import (
+    QuotationImportConfirm,
+    QuotationImportItemUpdate,
+    QuotationItemNumericOverride,
+    QuotationRevisionItemsUpdate,
+)
 from app.services.excel_import_service import parse_workbook
 from app.services.storage_service import save_upload
 
@@ -102,6 +107,60 @@ def _ensure_revision_slot_available(db: Session, quotation: Quotation) -> None:
         raise QuotationLockedError("Finalize the current draft revision before creating another revision")
 
 
+def _line_amount(item: dict) -> Decimal | None:
+    quantity = item.get("quantity")
+    rate = item.get("rate")
+    if quantity is not None:
+        quantity = Decimal(str(quantity)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        item["quantity"] = quantity
+    if rate is not None:
+        rate = Decimal(str(rate)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        item["rate"] = rate
+    if quantity is not None and rate is not None:
+        return (quantity * rate).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP,
+        )
+    amount = item.get("amount")
+    if amount is None:
+        return None
+    return Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _prepare_import_items(
+    source_items: list[dict],
+    updates: list[QuotationImportItemUpdate],
+) -> list[dict]:
+    if not updates:
+        raise ValueError("At least one quotation line item is required")
+
+    prepared_items: list[dict] = []
+    used_item_indexes: set[int] = set()
+    for update in updates:
+        if update.item_index is None:
+            source_sheet = "Manual entry"
+            source_row = 0
+        else:
+            if update.item_index >= len(source_items):
+                raise ValueError("Imported line item update is out of range")
+            if update.item_index in used_item_indexes:
+                raise ValueError("Each imported line item can only be included once")
+            used_item_indexes.add(update.item_index)
+            source = source_items[update.item_index]
+            source_sheet = source["source_sheet"]
+            source_row = source["source_row"]
+
+        item = update.model_dump(exclude={"item_index"})
+        item["section_name"] = (item["section_name"].strip() or None) if item["section_name"] else None
+        item["sl_no"] = (item["sl_no"].strip() or None) if item["sl_no"] else None
+        item["unit"] = (item["unit"].strip() or None) if item["unit"] else None
+        item["source_sheet"] = source_sheet
+        item["source_row"] = source_row
+        item["amount"] = _line_amount(item)
+        prepared_items.append(item)
+    return prepared_items
+
+
 def create_revision(db: Session, quotation: Quotation, payload: QuotationRevisionCreate) -> QuotationRevision:
     _ensure_quotation_mutable(db, quotation)
     _ensure_revision_slot_available(db, quotation)
@@ -171,20 +230,51 @@ def update_revision_items(
     if revision.status == "FINALIZED":
         raise QuotationLockedError("Finalized revisions are immutable; create a new revision to make changes")
 
-    updates = {item.id: item for item in payload.items}
-    revision_item_ids = {item.id for item in revision.items}
-    if len(updates) != len(payload.items) or set(updates) != revision_item_ids:
-        raise ValueError("Update must include each revision item exactly once")
+    existing_items = {item.id: item for item in revision.items}
+    submitted_ids = [item.id for item in payload.items if item.id is not None]
+    if len(set(submitted_ids)) != len(submitted_ids):
+        raise ValueError("Each existing revision item can only be included once")
+    if any(item_id not in existing_items for item_id in submitted_ids):
+        raise ValueError("Revision item does not belong to this revision")
 
-    for item in revision.items:
-        values = updates[item.id]
-        item.quantity = values.quantity
-        item.rate = values.rate
-        item.amount = values.amount
+    updated_items: list[QuotationItem] = []
+    for item_order, update in enumerate(payload.items):
+        values = update.model_dump(exclude_unset=True, exclude={"id"})
+        if update.id is None:
+            if not values.get("description"):
+                raise ValueError("Description is required for new line items")
+            item = QuotationItem(
+                revision_id=revision.id,
+                item_order=item_order,
+                source_sheet="Manual entry",
+                source_row=0,
+            )
+            db.add(item)
+        else:
+            item = existing_items[update.id]
+            if "description" in values and not values["description"]:
+                raise ValueError("Description is required")
+
+        for field_name, value in values.items():
+            if field_name in {"section_name", "sl_no", "description", "quantity", "unit", "rate", "amount"}:
+                setattr(item, field_name, value)
+
+        item.item_order = item_order
+        line_values = {
+            "quantity": item.quantity,
+            "rate": item.rate,
+            "amount": item.amount,
+        }
+        item.amount = _line_amount(line_values)
+        item.quantity = line_values["quantity"]
+        item.rate = line_values["rate"]
+        updated_items.append(item)
+
+    revision.items = updated_items
 
     previous_subtotal = Decimal(str(revision.subtotal or 0))
     new_subtotal = sum(
-        (Decimal(str(item.amount)) for item in revision.items if item.amount is not None),
+        (Decimal(str(item.amount)) for item in updated_items if item.amount is not None),
         Decimal("0.00"),
     )
     revision.subtotal = new_subtotal
@@ -262,24 +352,32 @@ def confirm_import(
     db: Session,
     quotation: Quotation,
     import_record: QuotationImport,
-    item_values: list[QuotationItemNumericOverride] | None = None,
+    payload: QuotationImportConfirm | None = None,
 ) -> QuotationRevision:
     _ensure_quotation_mutable(db, quotation)
     _ensure_revision_slot_available(db, quotation)
     if import_record.status != "PENDING_REVIEW":
         raise ValueError("Import has already been confirmed or cancelled")
-    if not import_record.parsed_items:
-        raise ValueError("Import has no parsed items to confirm")
+    payload = payload or QuotationImportConfirm()
+    if payload.items is not None and payload.item_values:
+        raise ValueError("Provide either edited items or legacy item values, not both")
 
-    parsed_items = [dict(item) for item in import_record.parsed_items]
-    overrides = item_values or []
-    if len({override.item_index for override in overrides}) != len(overrides):
-        raise ValueError("Each imported line item can only be updated once")
-    for override in overrides:
-        if override.item_index >= len(parsed_items):
-            raise ValueError("Imported line item update is out of range")
-        values = override.model_dump(exclude={"item_index"}, exclude_unset=True)
-        parsed_items[override.item_index].update(values)
+    if payload.items is not None:
+        parsed_items = _prepare_import_items(import_record.parsed_items or [], payload.items)
+    else:
+        if not import_record.parsed_items:
+            raise ValueError("Import has no parsed items to confirm")
+        parsed_items = [dict(item) for item in import_record.parsed_items]
+        overrides = payload.item_values
+        if len({override.item_index for override in overrides}) != len(overrides):
+            raise ValueError("Each imported line item can only be updated once")
+        for override in overrides:
+            if override.item_index >= len(parsed_items):
+                raise ValueError("Imported line item update is out of range")
+            values = override.model_dump(exclude={"item_index"}, exclude_unset=True)
+            parsed_items[override.item_index].update(values)
+        for item in parsed_items:
+            item["amount"] = _line_amount(item)
 
     subtotal = sum(
         (Decimal(str(item["amount"])) for item in parsed_items if item.get("amount") is not None),
