@@ -1,5 +1,5 @@
 import { archiveClient, archiveProject, archiveQuotation, cancelQuotationImport, closeProject, confirmQuotationImport, createClient, createClientContact, createProject, createProjectQuotation, createRevisionFromLatest, createRevisionComparison, finalizeQuotationRevision, getAccessToken, getClientContacts, getClientProjects, getClients, getCurrentUser, getDashboardSummary, getProjectQuotation, getProjects, getQuotations, login, manuallyMatchRevisionItems, resolveRevisionComparisonChange, setAccessToken, updateClient, updateProject, updateQuotationRevisionItems, uploadQuotationImport, type Client, type Project, type Quotation, type QuotationImport, type QuotationListItem, type QuotationRevision, type QuotationRevisionItemValueUpdate, type QuotationRevisionComparison } from './api'
-import { dateOrderError, emailError, gstinError, mobileError, panError, pinCodeError, stateError } from './validation'
+import { dateOrderError, emailError, gstinError, mobileError, panError, pinCodeError, stateError, websiteError, INDIAN_STATES, negativeAmountError, taxRateError, advanceError, quotationWarning } from './validation'
 import ClientsScreen from './features/clients/ClientsScreen'
 import ExecutiveDashboard from './features/dashboard/ExecutiveDashboard'
 import ProjectsScreen from './features/projects/ProjectsScreen'
@@ -9,7 +9,23 @@ import RevisionComparisonDialog from './features/quotations/RevisionComparisonDi
 import QuotationRevisionItemsDialog from './features/quotations/QuotationRevisionItemsDialog'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid2, InputLabel, MenuItem, Paper, Select, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
+import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid2, InputLabel, MenuItem, Paper, Select, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
+
+type ClientMatch = {
+  client: Client
+  sameNameAndCompany: boolean
+  sameEmail: boolean
+  samePhone: boolean
+}
+
+type ProjectMatch = {
+  project: Project
+  matchingFields: string[]
+  missingFields: string[]
+  conflictingFields: string[]
+  matchCount: number
+  totalFields: number
+}
 
 type ArchiveTarget = { kind: 'client'; id: string; label: string } | { kind: 'project'; id: string; label: string } | { kind: 'quotation'; id: string; label: string }
 
@@ -69,6 +85,7 @@ export default function App() {
   const [newQuotationProjectId, setNewQuotationProjectId] = useState('')
   const [projectDialogOpen, setProjectDialogOpen] = useState(false)
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null)
+  const [projectMatches, setProjectMatches] = useState<ProjectMatch[]>([])
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
   const [projectName, setProjectName] = useState('')
   const [clientId, setClientId] = useState('')
@@ -92,6 +109,7 @@ export default function App() {
   const [paymentTerms, setPaymentTerms] = useState('')
   const [clientDialogOpen, setClientDialogOpen] = useState(false)
   const [editingClientId, setEditingClientId] = useState<string | null>(null)
+  const [clientMatches, setClientMatches] = useState<ClientMatch[]>([])
   const [clientName, setClientName] = useState('')
   const [clientType, setClientType] = useState('INDIVIDUAL')
   const [contactName, setContactName] = useState('')
@@ -123,7 +141,7 @@ export default function App() {
   const [newContactPrimary, setNewContactPrimary] = useState(false)
   const summary = useQuery({ queryKey: ['dashboard-summary'], queryFn: getDashboardSummary, enabled: isAuthenticated })
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => getClients(), enabled: isAuthenticated && projectDialogOpen })
-  const clientDirectory = useQuery({ queryKey: ['client-directory'], queryFn: () => getClients(true), enabled: isAuthenticated && activeView === 'Clients' })
+  const clientDirectory = useQuery({ queryKey: ['client-directory'], queryFn: () => getClients(true), enabled: isAuthenticated && (activeView === 'Clients' || clientDialogOpen) })
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => getProjects(true), enabled: isAuthenticated && (activeView === 'Projects' || activeView === 'Clients' || activeView === 'Quotations' || projectDialogOpen) })
   const quotations = useQuery({ queryKey: ['quotations'], queryFn: getQuotations, enabled: isAuthenticated && activeView === 'Quotations' })
   const selectedClient = clientDirectory.data?.find((client) => client.id === selectedClientId)
@@ -461,14 +479,152 @@ export default function App() {
     setSelectedProject(null)
     openProjectDialog(project)
   }
+   
+const findDuplicateProjects = (): ProjectMatch[] => {
+  const normalize = (value?: string | null) =>
+    value?.trim().toLowerCase().replace(/\s+/g, ' ') || ''
 
+  const normalizeScope = (values?: string[] | null) =>
+    (values ?? [])
+      .map(normalize)
+      .filter(Boolean)
+      .sort()
+      .join('|')
+
+  const matches: ProjectMatch[] = []
+
+  for (const project of projects.data ?? []) {
+    // Ignore the current project while editing
+    if (project.id === editingProjectId) continue
+
+    // Client and project name must match
+    if (
+      !clientId ||
+      !normalize(projectName) ||
+      project.client_id !== clientId ||
+      normalize(project.name) !== normalize(projectName)
+    ) {
+      continue
+    }
+
+    const matchingFields: string[] = [
+      'Client',
+      'Project name'
+    ]
+
+    const missingFields: string[] = []
+    const conflictingFields: string[] = []
+
+    const compareField = (
+      label: string,
+      existing?: string | null,
+      entered?: string | null
+    ) => {
+      const oldValue = normalize(existing)
+      const newValue = normalize(entered)
+
+      if (!oldValue || !newValue) {
+        missingFields.push(label)
+      } else if (oldValue === newValue) {
+        matchingFields.push(label)
+      } else {
+        conflictingFields.push(label)
+      }
+    }
+
+    compareField('Project type', project.project_type, projectType)
+    compareField('Address', project.site_address, siteAddress)
+    compareField('City', project.city, projectCity)
+    compareField('State', project.state, projectState)
+    compareField('PIN code', project.pin_code, projectPinCode)
+    compareField('Start date', project.start_date, startDate)
+
+    compareField(
+      'Scope of work',
+      normalizeScope(project.scope_of_work),
+      normalizeScope(scopeOfWork)
+    )
+
+    matches.push({
+      project,
+      matchingFields,
+      missingFields,
+      conflictingFields,
+      matchCount: matchingFields.length,
+      totalFields: 9
+    })
+  }
+
+  return matches.sort((a, b) => b.matchCount - a.matchCount)
+}
+   
   const submitProject = () => {
+    if (!projectName.trim() || !clientId) return
+
+    const matches = findDuplicateProjects()
+
+    if (matches.length > 0) {
+      setProjectMatches(matches)
+      return
+    }
+
+    saveProject()
+  }
+
+  const saveProject = () => {
     if (!projectName.trim() || !clientId) return
     const optionalNumber = (value: string) => value.trim() ? Number(value) : undefined
     projectMutation.mutate({ name: projectName.trim(), client_id: clientId, project_type: projectType, status: projectStatus, start_date: startDate || undefined, expected_completion_date: expectedCompletionDate || undefined, description: description.trim() || undefined, site_address: siteAddress.trim() || undefined, city: projectCity.trim() || undefined, state: projectState.trim() || undefined, pin_code: projectPinCode.trim() || undefined, site_contact_name: siteContactName.trim() || undefined, site_contact_phone: siteContactPhone.trim() || undefined, scope_of_work: scopeOfWork.length ? scopeOfWork : undefined, estimated_cost: optionalNumber(estimatedCost), quoted_amount: optionalNumber(quotedAmount), approved_contract_value: optionalNumber(approvedContractValue), advance_received: optionalNumber(advanceReceived), tax_rate: optionalNumber(taxRate), payment_terms: paymentTerms.trim() || undefined })
   }
 
+  const findDuplicateClients = (): ClientMatch[] => {
+    const normalize = (value?: string | null) =>
+      value?.trim().toLowerCase().replace(/\s+/g, ' ') || ''
+
+    const normalizePhone = (value?: string | null) =>
+      value?.replace(/[\s-]/g, '').replace(/^\+91/, '') || ''
+
+    const matches: ClientMatch[] = []
+    for (const client of clientDirectory.data ?? []) {
+      if (client.id === editingClientId) continue
+
+      const sameName =
+        normalize(client.name) === normalize(clientName)
+
+      const sameCompany =
+        normalize(companyName) !== '' &&
+        normalize(client.company_name) === normalize(companyName)
+
+      const sameEmail =
+        normalize(email) !== '' &&
+        normalize(client.email) === normalize(email)
+
+      const samePhone =
+        normalizePhone(phone) !== '' &&
+        normalizePhone(client.phone) === normalizePhone(phone)
+
+      const sameNameAndCompany = sameName && sameCompany
+      if (sameNameAndCompany || sameEmail || samePhone) {
+        matches.push({ client, sameNameAndCompany, sameEmail, samePhone })
+      }
+    }
+    return matches
+  }
+
   const submitClient = () => {
+    if (!clientName.trim()) return
+
+    const matches = findDuplicateClients()
+
+    if (matches.length > 0) {
+      setClientMatches(matches)
+      return
+    }
+
+    saveClient()
+  }
+
+  const saveClient = () => {
     if (!clientName.trim()) return
     clientMutation.mutate({ name: clientName.trim(), client_type: clientType, company_name: companyName.trim() || undefined, primary_contact_name: contactName.trim() || undefined, phone: phone.trim() || undefined, alternate_phone: alternatePhone.trim() || undefined, email: email.trim() || undefined, alternate_email: alternateEmail.trim() || undefined, website: website.trim() || undefined, address: address.trim() || undefined, city: city.trim() || undefined, state: state.trim() || undefined, pin_code: pinCode.trim() || undefined, billing_address: billingAddress.trim() || undefined, billing_city: billingCity.trim() || undefined, billing_state: billingState.trim() || undefined, billing_pin_code: billingPinCode.trim() || undefined, gst_number: gstNumber.trim() || undefined, gst_registered: gstRegistered, gst_type: gstRegistered ? gstType : undefined, pan_number: panNumber.trim() || undefined, notes: notes.trim() || undefined })
   }
@@ -570,6 +726,146 @@ export default function App() {
 
   return <Box className="app-shell">
     {(clientMutation.isError || projectMutation.isError) && <Alert className="validation-banner" severity="error">{clientMutation.isError ? clientMutation.error.message : projectMutation.error?.message}</Alert>}
+    <Dialog
+  open={projectMatches.length > 0}
+  onClose={() => setProjectMatches([])}
+  maxWidth="sm"
+  fullWidth
+>
+  <DialogTitle>Possible duplicate project</DialogTitle>
+
+  <DialogContent>
+    <Stack spacing={2}>
+      <Alert severity="warning">
+        {projectMatches.length === 1
+          ? 'One similar project already exists for this client.'
+          : `${projectMatches.length} similar projects exist for this client.`}
+      </Alert>
+
+      {projectMatches.map((match) => (
+        <Paper
+          key={match.project.id}
+          variant="outlined"
+          sx={{ p: 2, overflowWrap: 'anywhere' }}
+        >
+          <Stack spacing={1}>
+            <Typography variant="caption" color="text.secondary">
+              {match.project.project_code}
+            </Typography>
+
+            <Typography variant="h6">
+              {match.project.name}
+            </Typography>
+
+            <Typography variant="body2">
+              Client: {match.project.client.name}
+            </Typography>
+
+            <Typography variant="body2">
+              Status: {match.project.status}
+            </Typography>
+
+            <Typography variant="body2">
+              Location: {match.project.city || 'Not provided'}
+            </Typography>
+
+            <Typography variant="subtitle1" fontWeight="bold">
+              {match.matchCount} of {match.totalFields} fields match
+            </Typography>
+
+            <Alert severity="success">
+              <strong>Matching fields</strong>
+              <br />
+              {match.matchingFields.join(', ')}
+            </Alert>
+
+            {match.missingFields.length > 0 && (
+              <Alert severity="warning">
+                <strong>Missing information</strong>
+                <br />
+                {match.missingFields.join(', ')}
+              </Alert>
+            )}
+
+            {match.conflictingFields.length > 0 && (
+              <Alert severity="error">
+                <strong>Different values</strong>
+                <br />
+                {match.conflictingFields.join(', ')}
+              </Alert>
+            )}
+          </Stack>
+        </Paper>
+      ))}
+
+      <Typography>
+        Do you want to proceed anyway?
+      </Typography>
+    </Stack>
+  </DialogContent>
+
+  <DialogActions>
+    <Button onClick={() => setProjectMatches([])}>
+      Cancel
+    </Button>
+
+    <Button
+      variant="contained"
+      disabled={projectMutation.isPending}
+      onClick={() => {
+        setProjectMatches([])
+        saveProject()
+      }}
+    >
+      Proceed
+    </Button>
+  </DialogActions>
+</Dialog>
+    <Dialog
+      open={clientMatches.length > 0}
+      onClose={() => setClientMatches([])}
+      maxWidth="xs"
+      fullWidth
+    >
+      <DialogTitle>Possible duplicate client</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2}>
+          <Alert severity="warning">
+            {clientMatches.length === 1
+              ? 'One existing client matches your entries.'
+              : `${clientMatches.length} existing clients match your entries.`}
+          </Alert>
+          {clientMatches.map(({ client, sameNameAndCompany, sameEmail, samePhone }) => (
+            <Paper key={client.id} variant="outlined" sx={{ p: 2, overflowWrap: 'anywhere' }}>
+              <Typography variant="caption" color="text.secondary">
+                {client.client_code}{client.is_archived ? ' · Archived' : ''}
+              </Typography>
+              <Typography variant="subtitle1">{client.name}</Typography>
+              <Typography variant="body2">{client.company_name || 'Company not provided'}</Typography>
+              <Box sx={{ mt: 1, color: 'warning.dark' }}>
+                {sameNameAndCompany && <Typography variant="body2"><strong>Client name and company both match.</strong></Typography>}
+                {samePhone && <Typography variant="body2">Matching phone number: <strong>{client.phone}</strong></Typography>}
+                {sameEmail && <Typography variant="body2">Matching email: <strong>{client.email}</strong></Typography>}
+              </Box>
+            </Paper>
+          ))}
+          <Typography>Do you want to proceed anyway?</Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setClientMatches([])}>Cancel</Button>
+        <Button
+          variant="contained"
+          onClick={() => {
+            setClientMatches([])
+            saveClient()
+          }}
+          disabled={clientMutation.isPending}
+        >
+          Proceed
+        </Button>
+      </DialogActions>
+    </Dialog>
     <Dialog open={Boolean(archiveTarget)} onClose={() => setArchiveTarget(null)} maxWidth="xs" fullWidth>
       <DialogTitle>Archive {archiveTarget?.kind}?</DialogTitle>
       <DialogContent>
@@ -697,7 +993,22 @@ export default function App() {
             <TextField label="Address" value={siteAddress} onChange={(event) => setSiteAddress(event.target.value)} multiline minRows={2} />
             <Grid2 container spacing={2}>
               <Grid2 size={{ xs: 12, sm: 4 }}><TextField fullWidth label="City" value={projectCity} onChange={(event) => setProjectCity(event.target.value)} /></Grid2>
-              <Grid2 size={{ xs: 12, sm: 4 }}><TextField fullWidth label="State" value={projectState} onChange={(event) => setProjectState(event.target.value)} error={Boolean(stateError(projectState))} helperText={stateError(projectState)} /></Grid2>
+              <Grid2 size={{ xs: 12, sm: 4 }}>
+                <Autocomplete
+                  options={INDIAN_STATES}
+                  value={projectState || null}
+                  onChange={(_, newValue) => setProjectState(newValue ?? '')}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="State"
+                      placeholder="Search or select a state"
+                      error={Boolean(stateError(projectState))}
+                      helperText={stateError(projectState)}
+                    />
+                  )}
+                />
+              </Grid2>
               <Grid2 size={{ xs: 12, sm: 4 }}><TextField fullWidth label="PIN code" value={projectPinCode} onChange={(event) => setProjectPinCode(event.target.value)} error={Boolean(pinCodeError(projectPinCode))} helperText={pinCodeError(projectPinCode)} /></Grid2>
             </Grid2>
             <Grid2 container spacing={2}>
@@ -708,11 +1019,65 @@ export default function App() {
             <Grid2 container spacing={1}>{['Civil', 'Structural', 'Electrical', 'Plumbing', 'Painting', 'Flooring', 'Other'].map((scope) => <Grid2 size={{ xs: 6, sm: 3 }} key={scope}><FormControlLabel control={<Checkbox checked={scopeOfWork.includes(scope)} onChange={() => setScopeOfWork((current) => current.includes(scope) ? current.filter((item) => item !== scope) : [...current, scope])} />} label={scope} /></Grid2>)}</Grid2>
             <Typography variant="h6">Description</Typography><TextField label="Project description" value={description} onChange={(event) => setDescription(event.target.value)} multiline minRows={4} />
             <Typography variant="h6">Financial information</Typography>
-            <Grid2 container spacing={2}>{[['Estimated cost', estimatedCost, setEstimatedCost], ['Proposed quotation amount', quotedAmount, setQuotedAmount], ['Approved contract value', approvedContractValue, setApprovedContractValue], ['Advance received', advanceReceived, setAdvanceReceived], ['Tax / GST %', taxRate, setTaxRate]].map(([label, value, setter]) => <Grid2 size={{ xs: 12, sm: 6 }} key={label as string}><TextField fullWidth label={label as string} type="number" value={value as string} onChange={(event) => (setter as (value: string) => void)(event.target.value)} inputProps={{ min: 0, step: '0.01' }} helperText={label === 'Proposed quotation amount' ? 'High-level project estimate; detailed revision totals are tracked separately.' : undefined} /></Grid2>)}<Grid2 size={{ xs: 12 }}><TextField fullWidth label="Payment terms" value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)} /></Grid2></Grid2>
+            <Grid2 container spacing={2}>
+              {([
+                ['Estimated cost', estimatedCost, setEstimatedCost],
+                ['Proposed quotation amount', quotedAmount, setQuotedAmount],
+                ['Approved contract value', approvedContractValue, setApprovedContractValue],
+                ['Advance received', advanceReceived, setAdvanceReceived],
+                ['Tax / GST %', taxRate, setTaxRate]
+              ] as const).map(([label, value, setter]) => {
+                const error = label === 'Tax / GST %'
+                  ? taxRateError(value)
+                  : negativeAmountError(value) ||
+                    (label === 'Advance received'
+                      ? advanceError(approvedContractValue, advanceReceived)
+                      : undefined)
+
+                const warning = label === 'Proposed quotation amount' &&
+                  !negativeAmountError(estimatedCost) &&
+                  !error
+                    ? quotationWarning(estimatedCost, quotedAmount)
+                    : undefined
+
+                return (
+                  <Grid2 size={{ xs: 12, sm: 6 }} key={label}>
+                    <TextField
+                      fullWidth
+                      label={label}
+                      type="number"
+                      value={value}
+                      onChange={(event) => setter(event.target.value)}
+                      inputProps={{ min: 0, step: '0.01' }}
+                      error={Boolean(error)}
+                      helperText={
+                        error ||
+                        (warning ? (
+                          <Box component="span" sx={{ color: 'warning.dark' }}>
+                          {warning}
+                          </Box>
+                        ) : label === 'Proposed quotation amount' ? (
+                        'High-level project estimate. Detailed revision totals are tracked separately.'
+                        ) : undefined)
+                      }
+                    />
+                  </Grid2>
+                )
+              })}
+
+              <Grid2 size={{ xs: 12 }}>
+                <TextField
+                  fullWidth
+                  label="Payment terms"
+                  value={paymentTerms}
+                  onChange={(event) => setPaymentTerms(event.target.value)}
+                />
+              </Grid2>
+            </Grid2>
             {projectMutation.isError && <Alert severity="error">{projectMutation.error.message}</Alert>}
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={() => setProjectDialogOpen(false)}>Cancel</Button><Button variant="contained" onClick={submitProject} disabled={!projectName.trim() || !clientId || projectMutation.isPending || Boolean(stateError(projectState) || pinCodeError(projectPinCode) || mobileError(siteContactPhone) || dateOrderError(startDate, expectedCompletionDate))}>{projectMutation.isPending ? 'Saving...' : editingProjectId ? 'Save changes' : 'Create project'}</Button></DialogActions>
+        <DialogActions><Button onClick={() => setProjectDialogOpen(false)}>Cancel</Button><Button variant="contained" onClick={submitProject} disabled={!projectName.trim() || !clientId || projectMutation.isPending || Boolean(stateError(projectState) || pinCodeError(projectPinCode) || mobileError(siteContactPhone) || dateOrderError(startDate, expectedCompletionDate) || 		negativeAmountError(estimatedCost) || negativeAmountError(quotedAmount) || negativeAmountError(approvedContractValue) || negativeAmountError(advanceReceived) || taxRateError(taxRate) || advanceError(approvedContractValue, advanceReceived))}>{projectMutation.isPending ? 'Saving...' : editingProjectId ? 'Save changes' : 'Create project'}</Button></DialogActions>
       </Dialog>
       <Dialog open={clientDialogOpen} onClose={() => setClientDialogOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>{editingClientId ? 'Edit client' : 'Create client'}</DialogTitle>
@@ -728,7 +1093,7 @@ export default function App() {
               <Grid2 size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Alternate phone" value={alternatePhone} onChange={(event) => setAlternatePhone(event.target.value)} error={Boolean(mobileError(alternatePhone))} helperText={mobileError(alternatePhone)} /></Grid2>
               <Grid2 size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} error={Boolean(emailError(email))} helperText={emailError(email)} /></Grid2>
               <Grid2 size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Alternate email" type="email" value={alternateEmail} onChange={(event) => setAlternateEmail(event.target.value)} error={Boolean(emailError(alternateEmail))} helperText={emailError(alternateEmail)} /></Grid2>
-              <Grid2 size={{ xs: 12 }}><TextField fullWidth label="Website" value={website} onChange={(event) => setWebsite(event.target.value)} /></Grid2>
+              <Grid2 size={{ xs: 12 }}><TextField fullWidth label="Website" value={website} onChange={(event) => setWebsite(event.target.value)} error={Boolean(websiteError(website))} helperText={websiteError(website)} /></Grid2>
             </Grid2>
             <Typography variant="h6">Registered address</Typography>
             <TextField fullWidth label="Address" value={address} onChange={(event) => setAddress(event.target.value)} multiline minRows={2} />
@@ -747,7 +1112,7 @@ export default function App() {
             {clientMutation.isError && <Alert severity="error">{clientMutation.error.message}</Alert>}
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={() => setClientDialogOpen(false)}>Cancel</Button><Button variant="contained" onClick={submitClient} disabled={!clientName.trim() || clientMutation.isPending || Boolean(mobileError(phone) || mobileError(alternatePhone) || emailError(email) || emailError(alternateEmail) || stateError(state) || pinCodeError(pinCode) || stateError(billingState) || pinCodeError(billingPinCode) || gstinError(gstNumber) || panError(panNumber))}>{clientMutation.isPending ? 'Saving...' : editingClientId ? 'Save changes' : 'Create client'}</Button></DialogActions>
+        <DialogActions><Button onClick={() => setClientDialogOpen(false)}>Cancel</Button><Button variant="contained" onClick={submitClient} disabled={!clientName.trim() || clientMutation.isPending || Boolean(mobileError(phone) || mobileError(alternatePhone) || emailError(email) || emailError(alternateEmail) || websiteError(website) || stateError(state) || pinCodeError(pinCode) || stateError(billingState) || pinCodeError(billingPinCode) || gstinError(gstNumber) || panError(panNumber))}>{clientMutation.isPending ? 'Saving...' : editingClientId ? 'Save changes' : 'Create client'}</Button></DialogActions>
       </Dialog>
       <Dialog open={Boolean(selectedClient)} onClose={() => setSelectedClientId(null)} fullWidth maxWidth="md">
         <DialogTitle>Client details</DialogTitle>
