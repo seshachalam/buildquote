@@ -54,7 +54,7 @@ export default function ProjectsScreen({ projects, isLoading, error, onCreate, o
     </Stack>
     <Paper className="records-panel">
       <Stack className="records-toolbar" direction="row" alignItems="center" justifyContent="space-between">
-        <Box><Typography className="records-title">Project register</Typography><Typography className="records-description">Track delivery status, client ownership, timelines and approved value.</Typography></Box>
+        <Box><Typography className="records-title">Project register</Typography><Typography className="records-description">Track delivery status, client ownership, timelines, approved value and revision cost.</Typography></Box>
         <Stack direction="row" spacing={1}><Button variant="outlined" onClick={onCreateClient}>Add client</Button><Button variant="contained" onClick={onCreate}>Add project</Button></Stack>
       </Stack>
       <Stack className="records-filters" direction="row" spacing={1.5}>
@@ -73,13 +73,14 @@ export default function ProjectsScreen({ projects, isLoading, error, onCreate, o
         {!search && statusFilter === 'OPEN' && <Button variant="outlined" onClick={onCreate}>Add first project</Button>}
       </Box> : <TableContainer className="records-table-container">
         <Table size="medium" aria-label="Project register">
-          <TableHead><TableRow><TableCell>Project</TableCell><TableCell>Client</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell><TableCell>Approved value</TableCell><TableCell>Expected completion</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell>Project</TableCell><TableCell>Client</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell><TableCell>Approved value</TableCell><TableCell>Total revision cost</TableCell><TableCell>Expected completion</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
           <TableBody>{visibleProjects.map((project) => <TableRow key={project.id} hover>
             <TableCell><Box className="table-primary-cell"><Typography>{project.name}</Typography><Typography>{project.project_code}</Typography></Box></TableCell>
             <TableCell><Box className="table-primary-cell"><Typography>{project.client.name}</Typography><Typography>{project.client.company_name || project.client.client_code}</Typography></Box></TableCell>
             <TableCell>{project.project_type.replace(/_/g, ' ')}</TableCell>
             <TableCell><ProjectStatus status={project.status} /></TableCell>
             <TableCell>{formatCurrency(project.approved_contract_value)}</TableCell>
+            <TableCell>{formatCurrency(project.total_revision_cost)}</TableCell>
             <TableCell>{project.expected_completion_date || '—'}</TableCell>
             <TableCell align="right"><Stack className="record-actions" direction="row" justifyContent="flex-end" spacing={0.5}>
               <Button size="small" onClick={() => onView(project)}>View</Button>{project.status !== 'ARCHIVED' && <Button size="small" onClick={() => onEdit(project)}>Edit</Button>}

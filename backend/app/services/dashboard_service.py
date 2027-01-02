@@ -83,6 +83,15 @@ def get_dashboard_overview(db: Session) -> DashboardOverviewRead:
             Project.approved_contract_value.is_not(None),
         )
     )
+    total_revision_cost = db.scalar(
+        select(func.sum(QuotationRevision.grand_total - QuotationRevision.tax))
+        .join(Quotation, Quotation.id == QuotationRevision.quotation_id)
+        .join(Project, Project.id == Quotation.project_id)
+        .where(
+            Project.status.notin_(ARCHIVED_PROJECT_STATUSES),
+            QuotationRevision.status == "FINALIZED",
+        )
+    )
 
     recent_projects = db.scalars(
         select(Project)
@@ -131,6 +140,7 @@ def get_dashboard_overview(db: Session) -> DashboardOverviewRead:
         open_quotations=open_quotations,
         finalized_quotations=finalized_quotations,
         approved_contract_value=float(approved_contract_value) if approved_contract_value is not None else None,
+        total_revision_cost=float(total_revision_cost) if total_revision_cost is not None else 0,
         open_quotation_value=float(open_quotation_value) if open_quotation_value is not None else None,
         project_statuses=project_statuses,
         quotation_statuses=quotation_statuses,

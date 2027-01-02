@@ -55,6 +55,7 @@ export type DashboardOverview = {
   open_quotations: number
   finalized_quotations: number
   approved_contract_value: number | null
+  total_revision_cost: number
   open_quotation_value: number | null
   project_statuses: DashboardStatusCount[]
   quotation_statuses: DashboardStatusCount[]
@@ -204,6 +205,7 @@ export type Project = ProjectCreate & {
   id: string
   project_code: string
   status: string
+  total_revision_cost: number
   client: {
     id: string
     client_code: string

@@ -80,5 +80,6 @@ class ProjectRead(ProjectBase):
     project_code: str
     created_at: datetime
     updated_at: datetime
+    total_revision_cost: float = 0
     client: ProjectClientRead
     model_config = ConfigDict(from_attributes=True)

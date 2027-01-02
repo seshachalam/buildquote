@@ -76,6 +76,13 @@ export default function ExecutiveDashboard({ data, isLoading, error, onRefresh, 
       tone: 'amber',
     },
     {
+      label: 'Total revision cost',
+      value: data ? formatCurrency(data.total_revision_cost) : '—',
+      note: 'Across finalized revisions',
+      mark: '₹',
+      tone: 'teal',
+    },
+    {
       label: 'Active clients',
       value: data ? String(data.total_clients) : '—',
       note: 'Available client accounts',
@@ -91,7 +98,7 @@ export default function ExecutiveDashboard({ data, isLoading, error, onRefresh, 
     </Stack>
 
     <Grid2 container spacing={2} className="executive-metrics">
-      {metrics.map((metric) => <Grid2 key={metric.label} size={{ xs: 12, sm: 6, xl: 3 }}>
+      {metrics.map((metric) => <Grid2 key={metric.label} size={{ xs: 12, sm: 6, md: 4, xl: 2.4 }}>
         <Paper className={`executive-metric-card metric-${metric.tone}`}>
           <Box className="executive-metric-top">
             <Typography className="executive-metric-label">{metric.label}</Typography>

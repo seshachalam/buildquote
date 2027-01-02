@@ -100,6 +100,48 @@ def test_dashboard_summary_includes_project_and_quotation_portfolio_data() -> No
     assert any(quotation["id"] == quotation_id for quotation in overview["recent_quotations"])
 
 
+def test_project_and_dashboard_include_finalized_revision_costs() -> None:
+    baseline = client.get("/api/dashboard/summary").json()
+    client_id = client.post(
+        "/api/clients",
+        json={"name": "Revision Cost Client", "client_type": "INDIVIDUAL"},
+    ).json()["id"]
+    project = client.post(
+        "/api/projects",
+        json={
+            "name": "Revision Cost Project",
+            "client_id": client_id,
+            "approved_contract_value": 300000,
+        },
+    ).json()
+    quotation = client.post(f"/api/projects/{project['id']}/quotation").json()
+
+    for subtotal, tax, grand_total in ((10000, 1800, 11800), (15000, 2700, 17700)):
+        revision = client.post(
+            f"/api/quotations/{quotation['id']}/revisions",
+            json={"subtotal": subtotal, "tax": tax, "grand_total": grand_total},
+        ).json()
+        assert client.post(f"/api/quotations/revisions/{revision['id']}/finalize").status_code == 200
+
+    draft = client.post(
+        f"/api/quotations/{quotation['id']}/revisions",
+        json={"subtotal": 90000, "tax": 16200, "grand_total": 106200},
+    )
+    assert draft.status_code == 201
+
+    listed_project = next(
+        item for item in client.get("/api/projects").json() if item["id"] == project["id"]
+    )
+    assert listed_project["approved_contract_value"] == 300000
+    assert listed_project["total_revision_cost"] == 25000
+    assert client.get(f"/api/projects/{project['id']}").json()["total_revision_cost"] == 25000
+
+    overview = client.get("/api/dashboard/summary").json()
+    approved_value_delta = (overview["approved_contract_value"] or 0) - (baseline["approved_contract_value"] or 0)
+    assert round(approved_value_delta, 2) == 300000
+    assert round(overview["total_revision_cost"] - baseline["total_revision_cost"], 2) == 25000
+
+
 def test_client_and_project_creation() -> None:
     client_response = client.post("/api/clients", json={"name": "RV College", "client_type": "COLLEGE"})
     assert client_response.status_code == 201

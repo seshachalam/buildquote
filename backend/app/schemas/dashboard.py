@@ -41,6 +41,7 @@ class DashboardOverviewRead(BaseModel):
     open_quotations: int
     finalized_quotations: int
     approved_contract_value: float | None
+    total_revision_cost: float
     open_quotation_value: float | None
     project_statuses: list[DashboardStatusCount]
     quotation_statuses: list[DashboardStatusCount]
