@@ -16,12 +16,25 @@ INDIAN_STATES_AND_UTS = {
 def validate_indian_phone(value: str | None) -> str | None:
     if value is None or not value.strip():
         return None
-    normalized = re.sub(r"[\s-]", "", value)
+
+    phone = value.strip()
+    normalized = re.sub(r"[\s-]", "", phone)
+
     if normalized.startswith("+91"):
         normalized = normalized[3:]
-    if not re.fullmatch(r"[6-9]\d{9}", normalized):
-        raise ValueError("Enter a valid Indian mobile number (10 digits starting with 6-9)")
-    return normalized
+
+    if re.fullmatch(r"[6-9]\d{9}", normalized):
+        return normalized
+
+    if (
+        re.fullmatch(r"(?:0|\+91[-\s]?)[1-9]\d{1,3}[-\s]?[2-6]\d{5,7}", phone)
+        and len(normalized.removeprefix("0")) == 10
+    ):
+        return "0" + normalized.removeprefix("0")
+
+    raise ValueError(
+        "Enter a valid mobile or landline number with STD code"
+    )
 
 
 def validate_indian_state(value: str | None) -> str | None:

@@ -8,6 +8,7 @@ export const INDIAN_STATES = [
 ]
 
 const MOBILE_PATTERN = /^(?:\+91[-\s]?)?[6-9]\d{9}$/
+const LANDLINE_PATTERN = /^(?:0|\+91[-\s]?)[1-9]\d{1,3}[-\s]?[2-6]\d{5,7}$/
 const PIN_CODE_PATTERN = /^[1-9][0-9]{5}$/
 const GSTIN_PATTERN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/
 const PAN_PATTERN = /^[A-Z]{5}\d{4}[A-Z]$/
@@ -16,7 +17,17 @@ const WEBSITE_PATTERN = /^(https?:\/\/)?([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(\/[^\s]*)
 
 export function mobileError(value?: string): string | undefined {
   if (!value?.trim()) return undefined
-  return MOBILE_PATTERN.test(value.trim()) ? undefined : 'Enter a valid 10-digit mobile number starting with 6-9'
+
+  const phone = value.trim()
+  const digits = phone.replace(/^(\+91|0)/, '').replace(/[\s-]/g, '')
+
+  if (MOBILE_PATTERN.test(phone)) return undefined
+
+  if (LANDLINE_PATTERN.test(phone) && digits.length === 10) {
+    return undefined
+  }
+
+  return 'Enter a valid mobile or landline number with STD code'
 }
 
 export function pinCodeError(value?: string): string | undefined {
