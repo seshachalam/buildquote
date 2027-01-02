@@ -50,7 +50,7 @@ class ProjectCreate(ProjectBase):
     city: str | None = Field(default=None, max_length=100)
     pin_code: str | None = Field(default=None, pattern=r"^[1-9][0-9]{5}$")
     site_contact_name: str | None = Field(default=None, max_length=200)
-    site_contact_phone: str | None = Field(default=None, pattern=r"^(?:\+91[-\s]?)?[6-9][0-9]{9}$")
+    site_contact_phone: str | None = None
     estimated_cost: float | None = Field(default=None, ge=0)
     quoted_amount: float | None = Field(default=None, ge=0)
     approved_contract_value: float | None = Field(default=None, ge=0)
