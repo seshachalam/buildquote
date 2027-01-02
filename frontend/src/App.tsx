@@ -66,6 +66,25 @@ function isNonNegativeNumberInput(value: string): boolean {
   return number !== null && number >= 0
 }
 
+const projectCurrency = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+})
+
+function calculateProjectGst(baseValue: string, taxRate: string) {
+  const amount = numberFromInput(baseValue)
+  const rate = numberFromInput(taxRate)
+  if (amount === null || amount < 0 || rate === null || taxRateError(taxRate)) return null
+
+  // Round GST to the nearest paise before adding it to the base value.
+  const paise = Math.round(amount * 100)
+  const rateInBasisPoints = Math.round(rate * 100)
+  const gstPaise = Math.round(paise * rateInBasisPoints / 10000)
+  return { amount: gstPaise / 100, total: (paise + gstPaise) / 100 }
+}
+
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [authChecking, setAuthChecking] = useState(true)
@@ -314,6 +333,30 @@ export default function App() {
     setProjectToClose(project)
   }
   const quotation = useQuery({ queryKey: ['quotation', selectedProject?.id], queryFn: () => getProjectQuotation(selectedProject!.id), enabled: isAuthenticated && Boolean(selectedProject) })
+  const finalizedRevisions = (quotation.data?.revisions ?? [])
+    .filter((revision) => revision.status === 'FINALIZED')
+    .sort((a, b) => a.revision_number - b.revision_number)
+    // Remove tax already included in each revision before applying the project rate once.
+    .map((revision) => ({
+      ...revision,
+      costPaise: Math.round(revision.grand_total * 100) - Math.round((revision.tax ?? 0) * 100),
+    }))
+
+  const finalizedPaise = finalizedRevisions.reduce((sum, revision) => sum + revision.costPaise, 0)
+  const approvedValue = selectedProject?.approved_contract_value
+  const projectTaxRate = selectedProject?.tax_rate
+  const gstRate = (projectTaxRate ?? 0).toString()
+  const approvedGst = calculateProjectGst(approvedValue?.toString() ?? '', gstRate)
+  const projectGst = finalizedRevisions.length > 0
+    ? calculateProjectGst((finalizedPaise / 100).toString(), gstRate)
+    : approvedGst
+  const exceedsApprovedIncludingGst = approvedGst != null && finalizedPaise > Math.round(approvedGst.total * 100)
+  const exceedsApprovedValue =
+    approvedValue != null && finalizedPaise > Math.round(approvedValue * 100)
+  const exceedsEstimatedCost =
+    selectedProject?.estimated_cost != null &&
+    finalizedPaise > Math.round(selectedProject.estimated_cost * 100)
+
   const canStartQuotationRevision = Boolean(
     quotation.data?.revisions.length
       && quotation.data.revisions.every((revision) => revision.status === 'FINALIZED')
@@ -985,7 +1028,52 @@ const findDuplicateProjects = (): ProjectMatch[] => {
           </Stack>
           <Paper className="detail-card" variant="outlined"><Typography variant="h6">Client and schedule</Typography><Typography>{selectedProject?.client.name} · {selectedProject?.client.company_name || selectedProject?.client.client_code}</Typography>{selectedProject?.client.is_archived && <Chip label="Archived client" size="small" className="record-status status-archived" />}<Typography>Start: {selectedProject?.start_date || 'Not provided'} · Expected completion: {selectedProject?.expected_completion_date || 'Not provided'}</Typography></Paper>
           <Paper className="detail-card" variant="outlined"><Typography variant="h6">Location and scope</Typography><Typography>{selectedProject?.site_address || 'Address not provided'}</Typography><Typography>{[selectedProject?.city, selectedProject?.state, selectedProject?.pin_code].filter(Boolean).join(', ') || 'Location not provided'}</Typography><Typography>Site contact: {selectedProject?.site_contact_name || 'Not provided'}{selectedProject?.site_contact_phone ? ` · ${selectedProject.site_contact_phone}` : ''}</Typography><Typography>Scope: {selectedProject?.scope_of_work?.join(', ') || 'Not provided'}</Typography></Paper>
-          <Paper className="detail-card" variant="outlined"><Typography variant="h6">Description and commercial details</Typography><Typography>{selectedProject?.description || 'Description not provided'}</Typography><Grid2 container spacing={1}><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Estimated cost: {selectedProject?.estimated_cost == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.estimated_cost)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Proposed quotation amount: {selectedProject?.quoted_amount == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.quoted_amount)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Approved value: {selectedProject?.approved_contract_value == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.approved_contract_value)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Advance received: {selectedProject?.advance_received == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.advance_received)}</Typography></Grid2></Grid2><Typography>Tax / GST: {selectedProject?.tax_rate ? `${selectedProject.tax_rate}%` : 'Not provided'} · Payment terms: {selectedProject?.payment_terms || 'Not provided'}</Typography></Paper>
+          <Paper
+            className="detail-card"
+            variant="outlined"
+            sx={exceedsEstimatedCost ? {
+              '&&': {
+                borderColor: (theme) => `${theme.palette.error.main} !important`,
+                borderWidth: 2,
+              },
+            } : undefined}
+          >
+            <Typography variant="h6" sx={{ '&&': { mb: 0 } }}>Description and commercial details</Typography>
+            <Typography>{selectedProject?.description || 'Description not provided'}</Typography><Grid2 container spacing={1}><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Estimated cost: {selectedProject?.estimated_cost == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.estimated_cost)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}><Typography>Proposed quotation amount: {selectedProject?.quoted_amount == null ? 'Not recorded' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(selectedProject.quoted_amount)}</Typography></Grid2><Grid2 size={{ xs: 12, sm: 6 }}>
+                  <Typography>
+                    Approved value: {approvedValue == null ? 'Not recorded' : projectCurrency.format(approvedValue)}
+                  </Typography>
+                  {(exceedsApprovedValue || exceedsEstimatedCost) && (
+                    <Box sx={{ display: 'grid', gap: 1, mt: 1, textAlign: 'left', '& strong': { color: 'error.main', fontWeight: 600 } }}>
+                      {finalizedRevisions.map((revision) => (
+                        <Typography key={revision.id}>
+                          Rev {revision.revision_number} cost: <strong>{projectCurrency.format(revision.costPaise / 100)}</strong>
+                        </Typography>
+                      ))}
+                      {finalizedRevisions.length > 1 && (
+                        <Typography>
+                          Total revision cost: <strong>{projectCurrency.format(finalizedPaise / 100)}</strong>
+                        </Typography>
+                      )}
+                    </Box>
+                  )}
+                </Grid2>
+                <Grid2 size={{ xs: 12, sm: 6 }} sx={{ display: 'grid', gap: 1, alignContent: 'start' }}>
+                  <Typography>Advance received: {selectedProject?.advance_received == null ? 'Not recorded' : projectCurrency.format(selectedProject.advance_received)}</Typography>
+                  <Typography>Tax / GST: {projectTaxRate == null ? 'Not provided' : `${projectTaxRate}%`}</Typography>
+                  <Typography>GST amount: {projectGst ? projectCurrency.format(projectGst.amount) : 'Not available'}</Typography>
+                  <Typography sx={{ fontWeight: 600 }}>
+                    Total including GST:{' '}
+                    <Box component="span" sx={{ color: exceedsApprovedIncludingGst ? 'error.main' : 'inherit' }}>
+                      {projectGst ? projectCurrency.format(projectGst.total) : 'Not available'}
+                    </Box>
+                  </Typography>
+                </Grid2>
+                <Grid2 size={{ xs: 12 }}>
+                  <Typography>Payment terms: {selectedProject?.payment_terms || 'Not provided'}</Typography>
+                </Grid2>
+              </Grid2>
+          </Paper>
           <Paper className="detail-card" variant="outlined">
             <Stack direction="row" justifyContent="space-between" alignItems="center"><Box><Typography variant="h6">Detailed quotation</Typography><Typography className="muted">The proposed project amount is separate from each detailed revision total.</Typography></Box><Stack direction="row" spacing={1}>{canStartQuotationRevision && <Button size="small" variant="outlined" onClick={() => setRevisionDialogOpen(true)}>New revision from latest</Button>}{canUploadQuotation && !quotation.isLoading && <Button size="small" variant="outlined" onClick={() => fileInputRef.current?.click()} disabled={uploadImportMutation.isPending || createQuotationMutation.isPending}>{uploadImportMutation.isPending || createQuotationMutation.isPending ? 'Preparing upload...' : quotation.data?.revisions.length ? 'Upload next revision workbook' : 'Upload detailed quotation'}</Button>}</Stack><input ref={fileInputRef} type="file" accept=".xlsx" hidden onChange={handleQuotationFileSelected} /></Stack>
             {selectedProject?.status === 'ARCHIVED' && <Alert severity="info">This project is archived. Quotation records are available for reference only.</Alert>}
@@ -1121,6 +1209,15 @@ const findDuplicateProjects = (): ProjectMatch[] => {
                   </Grid2>
                 )
               })}
+
+              <Grid2 size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  fullWidth
+                  label="Including GST"
+                  value={calculateProjectGst(approvedContractValue, taxRate)?.total ?? ''}
+                  slotProps={{ input: { readOnly: true } }}
+                />
+              </Grid2>
 
               <Grid2 size={{ xs: 12 }}>
                 <TextField
