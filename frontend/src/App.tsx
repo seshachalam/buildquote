@@ -10,7 +10,7 @@ import QuotationRevisionItemsDialog from './features/quotations/QuotationRevisio
 import { calculateQuotationLineAmount } from './features/quotations/quotationMath'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid2, InputLabel, MenuItem, Paper, Select, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
+import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, FormControl, FormControlLabel, Grid2, InputLabel, MenuItem, Paper, Select, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
 
 type ClientMatch = {
   client: Client
@@ -45,6 +45,8 @@ type EditableImportItem = {
 }
 
 type EditableImportField = 'section_name' | 'sl_no' | 'description' | 'quantity' | 'unit' | 'rate' | 'amount'
+
+const navigationItems = ['Dashboard', 'Projects', 'Clients', 'Quotations', 'Rate master', 'Materials', 'Documents', 'Reports']
 
 function numberFromInput(value: string): number | null {
   if (!value.trim()) return null
@@ -127,6 +129,11 @@ export default function App() {
   }
 
   const [activeView, setActiveView] = useState('Dashboard')
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const navigateToView = (view: string) => {
+    setActiveView(view)
+    setMobileNavOpen(false)
+  }
   const [notice, setNotice] = useState<{ message: string; severity: 'success' | 'error' } | null>(null)
   const showSuccess = (message: string) => setNotice({ message, severity: 'success' })
   const [archiveTarget, setArchiveTargetState] = useState<ArchiveTarget | null>(null)
@@ -1091,7 +1098,33 @@ const findDuplicateProjects = (): ProjectMatch[] => {
       </DialogContent>
       <DialogActions><Button onClick={() => setSelectedProject(null)}>Close</Button></DialogActions>
     </Dialog>
-    <Box component="aside" className="sidebar"><Box className="brand-lockup"><Box className="brand-mark" aria-hidden="true">UF</Box><Box><Typography className="brand">UNIQUE<span> FABRICATORS</span></Typography><Typography className="brand-caption">BUILDQUOTE · OPERATIONS</Typography></Box></Box><Stack spacing={1} className="nav-list">{['Dashboard', 'Projects', 'Clients', 'Quotations', 'Rate master', 'Materials', 'Documents', 'Reports'].map((item) => <Button key={item} onClick={() => setActiveView(item)} className={activeView === item ? 'nav-item active' : 'nav-item'}>{item}</Button>)}</Stack><Box className="sidebar-footer"><Typography variant="caption">Operations workspace</Typography><Typography variant="body2">Projects, clients &amp; quotations</Typography><Button className="nav-item sign-out-button" onClick={handleSignOut}>Sign out</Button></Box></Box>
+    <Box component="aside" className="sidebar">
+      <Box className="brand-lockup"><Box className="brand-mark" aria-hidden="true">UF</Box><Box><Typography className="brand">UNIQUE<span> FABRICATORS</span></Typography><Typography className="brand-caption">BUILDQUOTE · OPERATIONS</Typography></Box></Box>
+      <Stack spacing={1} className="nav-list">{navigationItems.map((item) => <Button key={item} onClick={() => setActiveView(item)} className={activeView === item ? 'nav-item active' : 'nav-item'}>{item}</Button>)}</Stack>
+      <Box className="sidebar-footer">
+        <Box className="sidebar-meta"><Typography variant="caption">Operations workspace</Typography><Typography variant="body2">Projects, clients &amp; quotations</Typography></Box>
+        <Button className="nav-item sign-out-button" onClick={handleSignOut}>Sign out</Button>
+        <Box className="powered-by"><Typography variant="caption">Powered by</Typography><Box component="img" src="/cavaeri-logo-dark.png" alt="CAVAERI" className="powered-by-logo" /></Box>
+      </Box>
+      <Button className="mobile-menu-toggle" aria-label="Open navigation menu" aria-controls="mobile-navigation-panel" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}>
+        <Box component="span" className="mobile-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg></Box>
+        Menu
+      </Button>
+    </Box>
+    <Drawer anchor="right" open={mobileNavOpen} onClose={() => setMobileNavOpen(false)} className="mobile-navigation-drawer">
+      <Box className="mobile-navigation" id="mobile-navigation-panel">
+        <Box className="mobile-navigation-heading">
+          <Box className="brand-lockup"><Box className="brand-mark" aria-hidden="true">UF</Box><Box><Typography className="brand">UNIQUE<span> FABRICATORS</span></Typography><Typography className="brand-caption">BUILDQUOTE · OPERATIONS</Typography></Box></Box>
+          <Button className="mobile-navigation-close" aria-label="Close navigation menu" onClick={() => setMobileNavOpen(false)}>×</Button>
+        </Box>
+        <Stack spacing={1} className="nav-list">{navigationItems.map((item) => <Button key={item} onClick={() => navigateToView(item)} className={activeView === item ? 'nav-item active' : 'nav-item'}>{item}</Button>)}</Stack>
+        <Box className="sidebar-footer">
+          <Box className="sidebar-meta"><Typography variant="caption">Operations workspace</Typography><Typography variant="body2">Projects, clients &amp; quotations</Typography></Box>
+          <Button className="nav-item sign-out-button" onClick={handleSignOut}>Sign out</Button>
+          <Box className="powered-by"><Typography variant="caption">Powered by</Typography><Box component="img" src="/cavaeri-logo-dark.png" alt="CAVAERI" className="powered-by-logo" /></Box>
+        </Box>
+      </Box>
+    </Drawer>
     <Box component="main" className="main-content">
       <Stack direction="row" justifyContent="space-between" alignItems="flex-start" className="page-header">
         <Box>
@@ -1114,7 +1147,7 @@ const findDuplicateProjects = (): ProjectMatch[] => {
         isLoading={summary.isLoading}
         error={summary.error?.message}
         onRefresh={() => { void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] }) }}
-        onNavigate={setActiveView}
+        onNavigate={navigateToView}
       />}
       <Dialog open={projectDialogOpen} onClose={() => setProjectDialogOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>{editingProjectId ? 'Edit project' : 'Create project'}</DialogTitle>
